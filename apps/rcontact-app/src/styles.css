@@ -353,3 +353,22 @@ button.quick-unlock { width: 100%; margin-top: 8px; }
     margin: 0 auto;
   }
 }
+
+/* ---------- pairing (QR / setup code) ---------- */
+.qr-box { display: grid; place-items: center; margin: 8px 0 12px; }
+.qr-box img { width: min(280px, 100%); height: auto; aspect-ratio: 1; background: #fff; border: 1px solid var(--border); border-radius: 8px; image-rendering: crisp-edges; }
+.pair-summary { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 12px; }
+.pair-summary dt { color: var(--muted); font-size: 0.85em; text-transform: uppercase; letter-spacing: .04em; align-self: center; }
+.pair-summary dd { margin: 0; word-break: break-all; }
+.wide-btn { width: 100%; margin-bottom: 12px; }
+
+/* Camera scanning: the iOS camera view sits *behind* the web view, so the page
+   goes see-through and only the overlay below stays visible. */
+html.scanning, html.scanning body { background: transparent !important; }
+html.scanning #root { visibility: hidden; }
+.scan-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; justify-content: space-between; align-items: center; background: transparent; visibility: visible; }
+.scan-top, .scan-bottom { width: 100%; background: rgba(0, 0, 0, .65); color: #fff; text-align: center; padding: max(16px, env(safe-area-inset-top)) 16px 16px; }
+.scan-top p { margin: 4px 0; font-size: 1.05em; }
+.scan-top .scan-sub { opacity: .75; font-size: .85em; }
+.scan-bottom { padding: 16px 16px max(20px, env(safe-area-inset-bottom)); }
+.scan-frame { width: min(72vw, 320px); aspect-ratio: 1; border: 3px solid #fff; border-radius: 18px; }

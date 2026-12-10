@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { backend, errorText } from "../api";
 import type { ImportStats, VaultFile, VaultInfo } from "../types";
 import { ImportDialog, JoinDialog, NewVaultDialog } from "./Dialogs";
+import { ConnectVaultDialog } from "./Pairing";
 import { useIsMobileApp } from "../hooks";
 
 export function LockScreen(props: {
@@ -13,7 +14,7 @@ export function LockScreen(props: {
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [dialog, setDialog] = useState<"new" | "import" | "join" | null>(null);
+  const [dialog, setDialog] = useState<"new" | "import" | "join" | "connect" | null>(null);
   const mobileApp = useIsMobileApp();
   const [quickEnabled, setQuickEnabled] = useState(false);
 
@@ -118,16 +119,25 @@ export function LockScreen(props: {
             )}
           </form>
         ) : (
-          <p className="muted">No vaults yet. Import your METZ Phones database or start a new vault.</p>
+          <p className="muted">
+            {mobileApp
+              ? "No vaults on this iPhone yet. Tap Connect to Existing Vault and scan the QR code from your computer, or start a new vault."
+              : "No vaults yet. Import your METZ Phones database, connect to an existing synced vault, or start a new vault."}
+          </p>
         )}
         <div className="lock-actions">
           <button className="primary" onClick={() => setDialog("new")}>
             + New Vault
           </button>
-          <button className="primary" onClick={() => setDialog("join")}>
-            Add Synced Vault
+          <button className="primary" onClick={() => setDialog("connect")}>
+            Connect to Existing Vault (QR / Setup Code)
           </button>
         </div>
+        <p className="import-link">
+          <button type="button" className="link muted-link" onClick={() => setDialog("join")}>
+            Add a synced vault by typing the details…
+          </button>
+        </p>
         {!mobileApp && (
           <p className="import-link">
             Migrating from METZ Phones Pro?{" "}
@@ -139,6 +149,14 @@ export function LockScreen(props: {
       </div>
       {dialog === "new" && <NewVaultDialog onClose={() => setDialog(null)} onCreated={(v) => props.onUnlocked(v)} />}
       {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} onImported={(v, s) => props.onUnlocked(v, s)} />}
+      {dialog === "connect" && (
+        <ConnectVaultDialog
+          mode="new-device"
+          onClose={() => setDialog(null)}
+          onJoined={(v) => props.onUnlocked(v)}
+          onManual={() => setDialog("join")}
+        />
+      )}
       {dialog === "join" && <JoinDialog onClose={() => setDialog(null)} onJoined={(v) => props.onUnlocked(v)} />}
     </div>
   );

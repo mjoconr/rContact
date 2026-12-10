@@ -25,6 +25,8 @@ sync between your devices.
 - [Releasing (maintainers)](#releasing-maintainers)
 - [Project layout](#project-layout)
 - [Roadmap](#roadmap)
+- [Code Signing Policy](#code-signing-policy)
+- [Privacy](#privacy)
 - [License](#license)
 
 ## Features
@@ -280,8 +282,14 @@ Sync is optional. Without it, everything stays on the device.
    machine reachable over [Tailscale](https://tailscale.com/)).
 2. On the first device: open the vault → **⚙ Settings →** enter the server
    address and token → **Save**, then press **⟳ Sync**.
-3. On another device: **Add Synced Vault** → enter the server, token, the
-   **Vault ID** shown in the first device's Settings, and the vault's master password.
+3. On another device, the easy way: on the first device press **⚙ Settings → Sync →
+   Pair iPhone (QR Code)**; on the new device choose **Connect to Existing Vault**
+   (lock screen) → **Scan Setup QR** (or **Paste Setup Code** — the first device
+   has a **Copy Setup Code** button), then type the vault's master password once.
+   The QR/setup code contains the sync server address, vault id and sync token —
+   **never the master password** — so keep it private and close the window when
+   done. (The manual way still works: **Add a synced vault by typing the
+   details…** with the server, token and **Vault ID**.)
 
 Once sync is set up, rContact syncs **automatically**: shortly after unlocking,
 a few seconds after you save or delete a contact, and every 5 minutes while the
@@ -595,6 +603,27 @@ rContact/
 - Changing the master password on one device doesn't yet update other devices'
   copies (they keep working with the old password until re-joined).
 - Code-signing / notarisation of release builds.
+
+## Code Signing Policy
+
+Free code signing on Windows is provided by [SignPath.io](https://signpath.io/),
+certificate by [SignPath Foundation](https://signpath.org/). Windows release
+artifacts are built by GitHub Actions from this public repository and are signed
+once the project is enrolled with SignPath Foundation.
+
+| Role | Member |
+| --- | --- |
+| Committers | [`mjoconr`](https://github.com/mjoconr) (project maintainer) |
+| Reviewers | [`mjoconr`](https://github.com/mjoconr) (project maintainer) |
+| Approvers | [`mjoconr`](https://github.com/mjoconr) (project maintainer) |
+
+See the [Privacy Policy](PRIVACY.md): rContact collects no data and sends nothing
+anywhere unless you configure your own sync server or check for updates.
+
+## Privacy
+
+rContact is local-first and collects no telemetry. Read the full
+[PRIVACY.md](PRIVACY.md).
 
 ## License
 

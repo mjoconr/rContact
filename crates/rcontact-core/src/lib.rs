@@ -6,6 +6,7 @@
 //! * [`search`]  – in-memory A–Z + full-text index (never indexes passwords)
 //! * [`scanner`] – heuristic "password hidden in notes" detector
 //! * [`merge`]   – deterministic 3-way record merge used by sync
+//! * [`pairing`]  – "scan this QR code" setup payload for adding a device to a synced vault
 //! * [`password`] – random-password and passphrase generator
 //! * [`totp`]    – RFC 6238 two-factor codes
 //! * [`sync`]    – wire types + offline-first sync client for `rcontact-sync-server`
@@ -14,6 +15,7 @@ pub mod crypto;
 pub mod error;
 pub mod merge;
 pub mod model;
+pub mod pairing;
 pub mod password;
 pub mod scanner;
 pub mod search;

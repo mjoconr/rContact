@@ -409,3 +409,78 @@ async fn request_limits_and_db_permissions() {
         .unwrap();
     assert_eq!(r.status(), 200);
 }
+
+/// Brand-new phone: the only inputs are the scanned setup code and the master
+/// password — no URL / vault id / token typing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_device_onboards_from_pairing_code() {
+    use rcontact_core::pairing::PairingPayload;
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = start_server(
+        &dir.path().join("server.sqlite"),
+        AuthConfig::default().with_global_token(TOKEN),
+    )
+    .await;
+    let cfg = SyncConfig {
+        server_url: url,
+        token: TOKEN.into(),
+    };
+
+    // Desktop: has the vault, syncs it, shows the QR code.
+    let mut a = Vault::create_with_kdf(
+        dir.path().join("a.vault"),
+        "Family",
+        PW,
+        KdfParams::insecure_for_tests(),
+    )
+    .unwrap();
+    a.set_sync_config(&cfg).unwrap();
+    let mut c = Contact::new();
+    c.first_name = "Pia".into();
+    c.last_name = "Pairing".into();
+    a.upsert_contact(c).unwrap();
+    sync_vault(&mut a, &SyncClient::from_config(&cfg).unwrap())
+        .await
+        .unwrap();
+    let code = PairingPayload::new(&cfg.server_url, a.vault_id(), &a.meta().name, &cfg.token)
+        .unwrap()
+        .to_uri();
+    assert!(
+        !code.contains(PW),
+        "the master password is never in the code"
+    );
+
+    // iPhone: parse the scanned code, then join with the master password.
+    let p = PairingPayload::parse(&code).unwrap();
+    assert_eq!(p.vault_id, a.vault_id());
+    assert_eq!(p.vault_name, "Family");
+    let b_cfg = SyncConfig {
+        server_url: p.server_url.clone(),
+        token: p.token.clone(),
+    };
+    let b_path = dir.path().join("b.vault");
+    let wrong = join_vault(&b_path, &p.vault_id, "not the password", &b_cfg).await;
+    assert!(matches!(wrong, Err(Error::WrongPassword)), "{wrong:?}");
+    assert!(
+        !b_path.exists(),
+        "no half-made vault after a wrong password"
+    );
+    let (b, report) = join_vault(&b_path, &p.vault_id, PW, &b_cfg).await.unwrap();
+    assert!(report.pulled >= 2, "key bundle, vault meta and the contact");
+    assert_eq!(b.vault_id(), a.vault_id());
+    assert_eq!(snapshot(&a), snapshot(&b));
+    assert!(
+        b.sync_config().unwrap().is_some(),
+        "sync is configured on the phone"
+    );
+
+    // A code with the wrong token is refused by the server and leaves nothing behind.
+    let bad = SyncConfig {
+        token: "wrong-token-0123456789".into(),
+        ..b_cfg
+    };
+    let c_path = dir.path().join("c.vault");
+    assert!(join_vault(&c_path, &p.vault_id, PW, &bad).await.is_err());
+    assert!(!c_path.exists());
+}

@@ -72,8 +72,31 @@ in `libsqlite3-sys` 0.30; the MSRV is now Rust 1.89.
 - Password generator: `OsRng` + `gen_range` (rejection sampling, no modulo bias).
 - All SQL is parameterised; no string-built queries.
 - Sync server errors are generic (`internal error`); details only in server logs.
-- Capabilities are minimal (`core:default`, dialog open/save); clipboard,
+- Capabilities are minimal (`core:default`, dialog open/save; mobile adds only the barcode-scanner scan/permission commands); clipboard,
   opener and updater are driven from Rust only.
+
+## Device pairing (QR / setup code)
+
+- Payload `rcontact://pair?v=1&url=…&vault=…&name=…&token=…` holds only the
+  sync server address, vault id/name and sync token. **Never** the master
+  password, data key or any contact/login data (unit-tested). Someone who sees
+  the code can fetch the still-encrypted vault from the server but cannot open
+  it without the master password — treat it like the sync token it contains.
+- Parsed with a real URL parser and validated strictly: scheme/host must be
+  `rcontact://pair`, no userinfo/port/fragment, unknown or duplicate fields
+  rejected, version must be 1, URL must pass the same `https://`-or-LAN rule as
+  sync (so `http://127.0.0.1@evil.example` etc. are refused), vault id charset
+  and length checked, token printable-ASCII ≤ 256, name ≤ 100 without control
+  characters, whole code ≤ 2048 bytes.
+- The QR SVG is rendered locally in Rust (`qrcode` crate) and shown through an
+  `<img src="data:…">` (CSP already allows `data:` images only); no network and
+  no innerHTML. The token never reaches the web layer on the desktop: "Copy
+  Setup Code" is copied from Rust with the normal clipboard auto-clear and
+  wipe-on-lock. The preview shown after scanning omits the token.
+- Joining refuses a vault that is already on the device, and removes the
+  half-created file on any failure (wrong password, bad token, offline).
+- Camera access is only requested when the user taps **Scan Setup QR**
+  (`NSCameraUsageDescription`); the capability is scoped to iOS/Android.
 
 ## Known limitations / trade-offs
 

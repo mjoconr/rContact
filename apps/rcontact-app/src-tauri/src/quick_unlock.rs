@@ -17,7 +17,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Service name used in the OS credential store.
+/// Service name used in the OS credential store (desktop builds only).
+#[cfg(desktop)]
 pub const SERVICE: &str = "io.github.mjoconr.rcontact";
 
 fn marker_path(dir: &Path) -> PathBuf {

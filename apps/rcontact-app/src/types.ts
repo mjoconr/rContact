@@ -177,6 +177,21 @@ export interface SyncConfigView {
   has_token: boolean;
 }
 
+/** What the "Pair iPhone" dialog shows (the token itself never reaches the UI). */
+export interface PairingView {
+  /** `data:image/svg+xml;base64,…` QR code. */
+  qr: string;
+  vault_name: string;
+  server_url: string;
+}
+
+/** What a scanned / pasted setup code says (without its token). */
+export interface PairingPreview {
+  server_url: string;
+  vault_id: string;
+  vault_name: string;
+}
+
 export interface SyncReport {
   pulled: number;
   pushed: number;

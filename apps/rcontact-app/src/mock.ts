@@ -397,6 +397,36 @@ export function createMockBackend(): Backend {
     joinVault: async () => {
       throw "Joining a synced vault needs the desktop or iPhone app.";
     },
+    pairingInfo: async () => {
+      throw "Pairing needs the desktop app (this is the browser preview).";
+    },
+    copyPairingCode: async () => {
+      throw "Pairing needs the desktop app (this is the browser preview).";
+    },
+    previewPairingCode: async (code) => {
+      let u: URL;
+      try {
+        u = new URL(code.trim());
+      } catch {
+        throw "That isn't an rContact setup code";
+      }
+      if (u.protocol !== "rcontact:" || u.hostname !== "pair") throw "That isn't an rContact setup code";
+      return {
+        server_url: u.searchParams.get("url") ?? "",
+        vault_id: u.searchParams.get("vault") ?? "",
+        vault_name: u.searchParams.get("name") || "Synced vault",
+      };
+    },
+    joinVaultFromCode: async () => {
+      throw "Joining a synced vault needs the desktop or iPhone app.";
+    },
+    applyPairingCode: async () => {
+      throw "Pairing needs the desktop app (this is the browser preview).";
+    },
+    scanSetupQr: async () => {
+      throw "Scanning needs the iPhone app — paste the setup code instead.";
+    },
+    cancelScan: async () => {},
     changePassword: async (oldPw, newPw) => {
       if (cur().password !== oldPw) throw "Wrong password";
       cur().password = newPw;

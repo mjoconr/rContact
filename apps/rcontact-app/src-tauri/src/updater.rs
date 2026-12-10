@@ -24,11 +24,13 @@ pub struct UpdateStatus {
 }
 
 /// A usable minisign public key is non-empty and not an obvious placeholder.
+#[cfg(desktop)]
 pub fn pubkey_configured(pubkey: &str) -> bool {
     let k = pubkey.trim();
     !k.is_empty() && !k.to_ascii_uppercase().starts_with("REPLACE") && !k.starts_with('<')
 }
 
+#[cfg(desktop)]
 const NOT_CONFIGURED: &str = "Auto-updates aren't configured in this dev build.";
 
 #[cfg(desktop)]
@@ -132,6 +134,7 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[cfg(desktop)]
     #[test]
     fn pubkey_detection() {
         assert!(!pubkey_configured(""));

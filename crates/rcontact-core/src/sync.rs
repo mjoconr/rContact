@@ -216,7 +216,7 @@ fn is_local_http(url: &str) -> bool {
 
 /// Server URL rules: `https://` (or local `http://`), a host, and no embedded
 /// `user:password@` credentials.
-fn validate_server_url(url: &str) -> Result<()> {
+pub fn validate_server_url(url: &str) -> Result<()> {
     let parsed = url::Url::parse(url)
         .map_err(|_| Error::Sync("that doesn't look like a valid server URL".into()))?;
     if !parsed.username().is_empty() || parsed.password().is_some() {

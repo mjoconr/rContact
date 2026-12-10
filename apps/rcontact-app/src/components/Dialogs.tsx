@@ -13,6 +13,7 @@ import type {
 import { Field } from "./Field";
 import { useIsMobileApp } from "../hooks";
 import { Modal } from "./Modal";
+import { ConnectVaultDialog, PairDeviceDialog } from "./Pairing";
 
 function PasswordPair(props: { pw: string; pw2: string; setPw: (v: string) => void; setPw2: (v: string) => void }) {
   return (
@@ -210,6 +211,7 @@ export function SettingsDialog(props: {
   const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
   const [quickPw, setQuickPw] = useState("");
   const [quickMsg, setQuickMsg] = useState("");
+  const [pairing, setPairing] = useState<"pair" | "connect" | null>(null);
   useEffect(() => {
     backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
   }, []);
@@ -273,10 +275,17 @@ export function SettingsDialog(props: {
       setUrl(c?.server_url ?? "https://");
     });
   }, []);
+  const reloadSync = () =>
+    backend.getSyncConfig().then((c) => {
+      setCfg(c);
+      setUrl(c?.server_url ?? "https://");
+      setToken("");
+    });
   const saveSync = async () => {
     setErr("");
     try {
       await backend.setSyncConfig(url.trim(), token.trim());
+      await reloadSync();
       setMsg("Sync settings saved.");
       props.onSaved();
     } catch (e) {
@@ -316,6 +325,27 @@ export function SettingsDialog(props: {
           Save Sync Settings
         </button>
       </div>
+      <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+        <button onClick={() => setPairing("pair")} disabled={!cfg?.has_token}>
+          📱 Pair iPhone (QR Code)
+        </button>
+        <button onClick={() => setPairing("connect")}>
+          {mobileApp ? "📷 Scan or Paste Setup Code" : "Paste Setup Code"}
+        </button>
+      </div>
+      {!cfg?.has_token && <p className="hint">Save the sync server address and token first, then you can pair another device.</p>}
+      {pairing === "pair" && <PairDeviceDialog onClose={() => setPairing(null)} notify={props.notify} />}
+      {pairing === "connect" && (
+        <ConnectVaultDialog
+          mode="existing"
+          onClose={() => setPairing(null)}
+          onApplied={() => {
+            setPairing(null);
+            reloadSync().then(() => setMsg("Sync settings updated from the setup code."));
+            props.onSaved();
+          }}
+        />
+      )}
       <h3>Backup &amp; recovery</h3>
       <p className="hint">
         The backup is a copy of the encrypted vault file — it opens with the same master password. Keep it on a USB stick

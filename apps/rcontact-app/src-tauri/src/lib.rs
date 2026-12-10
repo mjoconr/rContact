@@ -3,6 +3,7 @@
 //! Only the currently unlocked vault is held in memory (behind a mutex);
 //! locking drops it, which zeroizes the vault key.
 
+mod pairing;
 mod quick_unlock;
 mod updater;
 
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(desktop)]
 use rcontact_core::crypto::KdfParams;
+use rcontact_core::pairing::PairingPayload;
 use rcontact_core::scanner::{CredentialSuggestion, NoteScan};
 use rcontact_core::search::ContactSummary;
 use rcontact_core::sync::{self, SyncClient, SyncReport};
@@ -648,7 +650,17 @@ async fn copy_secret(
     text: String,
     clear_after_secs: u64,
 ) -> CmdResult<()> {
-    let text = Zeroizing::new(text);
+    put_secret_on_clipboard(&app, &state, Zeroizing::new(text), clear_after_secs)
+}
+
+/// Copy `text` and schedule the auto-clear (shared by `copy_secret` and
+/// `copy_pairing_code`).
+fn put_secret_on_clipboard(
+    app: &AppHandle,
+    state: &AppState,
+    text: Zeroizing<String>,
+    clear_after_secs: u64,
+) -> CmdResult<()> {
     app.clipboard()
         .write_text(text.to_string())
         .map_err(|e| e.to_string())?;
@@ -786,7 +798,6 @@ async fn join_vault(
     password: String,
     name: String,
 ) -> CmdResult<VaultInfo> {
-    let password = Zeroizing::new(password);
     let vault_id = vault_id.trim().to_string();
     if !sync::valid_vault_id(&vault_id) {
         return Err(
@@ -798,9 +809,35 @@ async fn join_vault(
         server_url: server_url.trim().trim_end_matches('/').to_string(),
         token: token.trim().to_string(),
     };
-    let path = new_vault_path(&vault_dir(&app)?, &name);
+    join_remote(
+        &app,
+        &state,
+        cfg,
+        &vault_id,
+        Zeroizing::new(password),
+        &name,
+    )
+    .await
+}
+
+/// Create the local vault file for `vault_id` from the sync server (key bundle
+/// and all records), unlocked with the master password. Shared by the manual
+/// "Add Synced Vault" form and the QR / setup-code flow.
+async fn join_remote(
+    app: &AppHandle,
+    state: &AppState,
+    cfg: SyncConfig,
+    vault_id: &str,
+    password: Zeroizing<String>,
+    name: &str,
+) -> CmdResult<VaultInfo> {
+    let dir = vault_dir(app)?;
+    if local_vault_with_id(&dir, vault_id).is_some() {
+        return Err("This vault is already on this device — pick it from the vault list and unlock it. (To change its sync settings, use Settings → Sync.)".into());
+    }
+    let path = new_vault_path(&dir, name);
     state.lock_all().await;
-    match sync::join_vault(&path, &vault_id, &password, &cfg).await {
+    match sync::join_vault(&path, vault_id, &password, &cfg).await {
         Ok((v, _report)) => {
             let i = info(&v);
             state.set_vault(v).await;
@@ -811,6 +848,123 @@ async fn join_vault(
             Err(friendly(e))
         }
     }
+}
+
+/// A vault file in `dir` that already holds `vault_id`, if any.
+fn local_vault_with_id(dir: &Path, vault_id: &str) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("vault"))
+        .find(|p| Vault::peek_vault_id(p).is_ok_and(|id| id == vault_id))
+}
+
+// ------------------------------------------------------------------ pairing (QR / setup code)
+
+/// What the pairing dialog on a device that already has the vault shows.
+#[derive(Serialize)]
+struct PairingView {
+    /// `data:image/svg+xml;base64,…` QR code (rendered locally).
+    qr: String,
+    vault_name: String,
+    server_url: String,
+}
+
+/// What a scanned / pasted setup code says — the token is deliberately not
+/// included; the Rust side re-parses the code itself when it is used.
+#[derive(Serialize)]
+struct PairingPreview {
+    server_url: String,
+    vault_id: String,
+    vault_name: String,
+}
+
+/// Pairing payload of the open vault (needs sync to be set up first).
+fn pairing_payload(v: &Vault) -> CmdResult<PairingPayload> {
+    let cfg = v.sync_config().map_err(friendly)?.ok_or(
+        "Set up the sync server address and token first (Settings → Sync), then pair a device.",
+    )?;
+    PairingPayload::new(&cfg.server_url, v.vault_id(), &v.meta().name, &cfg.token).map_err(friendly)
+}
+
+#[tauri::command]
+async fn pairing_info(state: State<'_, AppState>) -> CmdResult<PairingView> {
+    with_vault!(state, v => {
+        let p = pairing_payload(v)?;
+        let uri = Zeroizing::new(p.to_uri());
+        Ok(PairingView {
+            qr: pairing::qr_svg_data_uri(&uri)?,
+            vault_name: p.vault_name.clone(),
+            server_url: p.server_url.clone(),
+        })
+    })
+}
+
+/// "Copy Setup Code": same clipboard auto-clear and wipe-on-lock as passwords.
+#[tauri::command]
+async fn copy_pairing_code(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    let uri = with_vault!(state, v => pairing_payload(v).map(|p| Zeroizing::new(p.to_uri())))?;
+    put_secret_on_clipboard(&app, &state, uri, 60)
+}
+
+#[tauri::command]
+fn preview_pairing_code(code: String) -> CmdResult<PairingPreview> {
+    let code = Zeroizing::new(code);
+    let p = PairingPayload::parse(&code).map_err(friendly)?;
+    Ok(PairingPreview {
+        server_url: p.server_url.clone(),
+        vault_id: p.vault_id.clone(),
+        vault_name: p.vault_name.clone(),
+    })
+}
+
+/// New device: pull the encrypted vault named by the setup code and unlock it
+/// with the master password (the only thing the user has to type).
+#[tauri::command]
+async fn join_vault_from_code(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    code: String,
+    password: String,
+    name: String,
+) -> CmdResult<VaultInfo> {
+    let code = Zeroizing::new(code);
+    let p = PairingPayload::parse(&code).map_err(friendly)?;
+    let name = if name.trim().is_empty() {
+        p.vault_name.clone()
+    } else {
+        name
+    };
+    let cfg = SyncConfig {
+        server_url: p.server_url.clone(),
+        token: p.token.clone(),
+    };
+    join_remote(
+        &app,
+        &state,
+        cfg,
+        &p.vault_id,
+        Zeroizing::new(password),
+        &name,
+    )
+    .await
+}
+
+/// Existing vault: take the sync server address + token from a setup code
+/// (only if the code is for this very vault).
+#[tauri::command]
+async fn apply_pairing_code(state: State<'_, AppState>, code: String) -> CmdResult<()> {
+    let code = Zeroizing::new(code);
+    let p = PairingPayload::parse(&code).map_err(friendly)?;
+    with_vault!(state, v => {
+        if p.vault_id != v.vault_id() {
+            return Err("This setup code is for a different vault. To add that vault to this device, lock this one and use “Connect to an existing vault” on the lock screen.".into());
+        }
+        let cfg = SyncConfig { server_url: p.server_url.clone(), token: p.token.clone() };
+        SyncClient::from_config(&cfg).map_err(friendly)?;
+        v.set_sync_config(&cfg).map_err(friendly)
+    })
 }
 
 /// Which kind of build this is, so the UI can hide desktop-only features
@@ -847,6 +1001,9 @@ pub fn run() {
     // Face ID / Touch ID prompts on iPhone (native Swift plugin, built by Xcode).
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_biometric::init());
+    // Camera QR scanner for the "Scan Setup QR" pairing flow on iPhone.
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     builder
         .manage(AppState::default())
         .setup(|app| {
@@ -887,6 +1044,11 @@ pub fn run() {
             set_sync_config,
             sync_now,
             join_vault,
+            pairing_info,
+            copy_pairing_code,
+            preview_pairing_code,
+            join_vault_from_code,
+            apply_pairing_code,
         ])
         .run(tauri::generate_context!())
         .expect("error while running rContact");

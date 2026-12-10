@@ -8,6 +8,8 @@ import type {
   ImportOutcome,
   NoteScan,
   SyncConfigView,
+  PairingPreview,
+  PairingView,
   PasswordOptions,
   PlatformInfo,
   QuickUnlockStatus,
@@ -84,6 +86,20 @@ export interface Backend {
   syncNow(): Promise<SyncReport>;
   joinVault(serverUrl: string, token: string, vaultId: string, password: string, name: string): Promise<VaultInfo>;
   changePassword(oldPassword: string, newPassword: string): Promise<void>;
+  /** QR code + summary for pairing another device (needs sync set up). */
+  pairingInfo(): Promise<PairingView>;
+  /** Copy the setup code (it contains the sync token) with the usual clipboard auto-clear. */
+  copyPairingCode(): Promise<void>;
+  /** Validate a scanned / pasted setup code and say what it points to. */
+  previewPairingCode(code: string): Promise<PairingPreview>;
+  /** New device: download the encrypted vault named by the code and unlock it with the master password. */
+  joinVaultFromCode(code: string, password: string, name: string): Promise<VaultInfo>;
+  /** Existing vault: adopt the sync server + token from a code for this same vault. */
+  applyPairingCode(code: string): Promise<void>;
+  /** iPhone/Android: open the camera and resolve with the scanned QR text. */
+  scanSetupQr(): Promise<string>;
+  /** Close the camera view if a scan is running. */
+  cancelScan(): Promise<void>;
 }
 
 export function isTauri(): boolean {
@@ -158,6 +174,25 @@ function createTauriBackend(): Backend {
     joinVault: (serverUrl, token, vaultId, password, name) =>
       call("join_vault", { serverUrl, token, vaultId, password, name }),
     changePassword: (oldPassword, newPassword) => call("change_password", { oldPassword, newPassword }),
+    pairingInfo: () => call("pairing_info"),
+    copyPairingCode: () => call("copy_pairing_code"),
+    previewPairingCode: (code) => call("preview_pairing_code", { code }),
+    joinVaultFromCode: (code, password, name) => call("join_vault_from_code", { code, password, name }),
+    applyPairingCode: (code) => call("apply_pairing_code", { code }),
+    scanSetupQr: async () => {
+      const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+      let perm = await scanner.checkPermissions();
+      if (perm !== "granted") perm = await scanner.requestPermissions();
+      if (perm !== "granted") {
+        throw "Camera access is off. Allow it in iPhone Settings → rContact → Camera, or paste the setup code instead.";
+      }
+      const r = await scanner.scan({ windowed: true, formats: [scanner.Format.QRCode], cameraDirection: "back" });
+      return r.content;
+    },
+    cancelScan: async () => {
+      const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+      await scanner.cancel();
+    },
   };
 }
 
