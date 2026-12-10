@@ -128,14 +128,45 @@ jobs:
           '
           echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set - building without auto-update artifacts."
 
+      # macOS code signing + notarization (Developer ID Application certificate
+      # and an App Store Connect API key, stored as repository secrets).
+      # Tauri imports APPLE_CERTIFICATE into a temporary keychain by itself.
+      # The API key is written to a file because Tauri reads it via
+      # APPLE_API_KEY_PATH. Skipped (unsigned build) if the secrets are absent.
+      - name: Prepare Apple notarization API key
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -n "$APPLE_API_KEY_P8" ]; then
+            KEY_PATH="${RUNNER_TEMP}/AuthKey.p8"
+            printf '%s\n' "$APPLE_API_KEY_P8" > "$KEY_PATH"
+            chmod 600 "$KEY_PATH"
+            echo "APPLE_API_KEY_PATH=${KEY_PATH}" >> "$GITHUB_ENV"
+          else
+            echo "::warning::APPLE_API_KEY_P8 is not set - macOS build will not be notarized."
+          fi
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # macOS signing & notarization (ignored on Linux/Windows).
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         with:
           projectPath: apps/rcontact-app
           releaseId: ${{ needs.create-release.outputs.release_id }}
           includeUpdaterJson: ${{ env.HAS_SIGNING_KEY == 'true' }}
           args: ${{ matrix.args }}
+
+      - name: Clean up Apple notarization API key
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/AuthKey.p8"
 
   # Standalone command-line binaries (no GUI libraries needed).
   cli:
@@ -248,7 +279,7 @@ jobs:
             echo "| **Linux Sync Server (x86_64)** | [rcontact-sync-server-linux-x86_64](${BASE}/rcontact-sync-server-linux-x86_64) · [SHA256SUMS.txt](${BASE}/SHA256SUMS.txt) |"
             echo "| **CLI / Server Bundles** | [rcontact-import-linux-x86_64](${BASE}/rcontact-import-linux-x86_64) · see the full **Assets** list below for the macOS/Windows server & importer tools |"
             echo
-            echo "> **Note:** Desktop installers are currently unsigned, so Windows SmartScreen and macOS Gatekeeper will show a first-run warning. In-app auto-updates are cryptographically verified via the release signing key."
+            echo "> **Note:** macOS installers are signed and notarized by Apple. Windows installers are currently unsigned, so Windows SmartScreen will show a first-run warning. In-app auto-updates are cryptographically verified via the release signing key."
             echo
             echo "### Highlights"
             echo
