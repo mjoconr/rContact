@@ -227,6 +227,39 @@ jobs:
     needs: [desktop, publish-cli]
     runs-on: ubuntu-22.04
     steps:
+      - name: Write Downloads table into the release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          VER="${TAG#v}"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          notes="$(mktemp)"
+          {
+            echo "## Downloads"
+            echo
+            echo "| Platform | Download |"
+            echo "| --- | --- |"
+            echo "| **Windows (x64)** | [rContact_${VER}_x64-setup.exe](${BASE}/rContact_${VER}_x64-setup.exe) (recommended) · [rContact_${VER}_x64_en-US.msi](${BASE}/rContact_${VER}_x64_en-US.msi) |"
+            echo "| **macOS (Apple Silicon — M1/M2/M3/M4)** | [rContact_${VER}_aarch64.dmg](${BASE}/rContact_${VER}_aarch64.dmg) |"
+            echo "| **macOS (Intel)** | [rContact_${VER}_x64.dmg](${BASE}/rContact_${VER}_x64.dmg) |"
+            echo "| **Linux Desktop (x86_64)** | [AppImage](${BASE}/rContact_${VER}_amd64.AppImage) · [.deb](${BASE}/rContact_${VER}_amd64.deb) · [.rpm](${BASE}/rContact-${VER}-1.x86_64.rpm) |"
+            echo "| **Linux Sync Server (x86_64)** | [rcontact-sync-server-linux-x86_64](${BASE}/rcontact-sync-server-linux-x86_64) · [SHA256SUMS.txt](${BASE}/SHA256SUMS.txt) |"
+            echo "| **CLI / Server Bundles** | [rcontact-import-linux-x86_64](${BASE}/rcontact-import-linux-x86_64) · see the full **Assets** list below for the macOS/Windows server & importer tools |"
+            echo
+            echo "> **Note:** Desktop installers are currently unsigned, so Windows SmartScreen and macOS Gatekeeper will show a first-run warning. In-app auto-updates are cryptographically verified via the release signing key."
+            echo
+            echo "### Highlights"
+            echo
+            echo "- **Encrypted vaults:** contacts, notes, logins and TOTP codes stored in locally encrypted vaults."
+            echo "- **METZ Phones Pro \`.MDB\` import:** bring your existing database across."
+            echo "- **Password generator + TOTP 2FA:** generate strong passwords and keep one-time codes with your logins."
+            echo "- **Zero-knowledge self-hosted sync:** optional \`rcontact-sync-server\` you host yourself; it only ever stores encrypted data."
+            echo "- **Desktop auto-updater:** installed apps offer new releases automatically, verified with the release signing key."
+          } > "$notes"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes"
+
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
