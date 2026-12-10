@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rcontact-core",
+    "crates/rcontact-import",
+    "crates/rcontact-sync-server",
+    "apps/rcontact-app/src-tauri",
+]
+# `cargo build` / `cargo test` at the root only touch the pure-Rust crates
+# (no WebView system libraries needed). Use `--workspace` to include the app.
+default-members = [
+    "crates/rcontact-core",
+    "crates/rcontact-import",
+    "crates/rcontact-sync-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.89"
+
+[workspace.dependencies]
+rcontact-core = { path = "crates/rcontact-core" }
+rcontact-import = { path = "crates/rcontact-import" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+argon2 = { version = "0.5", features = ["zeroize"] }
+chacha20poly1305 = "0.10"
+zeroize = { version = "1", features = ["derive"] }
+rand = "0.8"
+base64 = "0.22"
+regex = "1"
+sha2 = "0.10"
+url = "2"
+subtle = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "net", "time", "signal"] }
+axum = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+csv = "1"
+clap = { version = "4", features = ["derive", "env"] }
+rpassword = "7"
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

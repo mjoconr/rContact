@@ -1,0 +1,428 @@
+import { useCallback, useEffect, useState } from "react";
+import { backend, errorText } from "../api";
+import type {
+  Contact,
+  CredentialEntry,
+  CredentialSuggestion,
+  NoteScan,
+  PasswordHistoryEntry,
+  PasswordOptions,
+  TotpCode,
+} from "../types";
+import { DEFAULT_PASSWORD_OPTIONS, newCredential } from "../types";
+
+const CLEAR_SECS = 30;
+
+function PasswordOptionsPanel(props: { onUse: (pw: string) => void; notify: (msg: string) => void }) {
+  const [opts, setOpts] = useState<PasswordOptions>(loadOptions);
+  const [preview, setPreview] = useState("");
+  const set = (patch: Partial<PasswordOptions>) => setOpts((o) => ({ ...o, ...patch }));
+  const regenerate = useCallback(async () => {
+    try {
+      setPreview(await backend.generatePasswordWith(opts));
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opts]);
+  useEffect(() => {
+    regenerate();
+    try {
+      localStorage.setItem(OPTIONS_KEY, JSON.stringify(opts));
+    } catch {
+      /* storage may be unavailable */
+    }
+  }, [opts, regenerate]);
+  const toggle = (key: "uppercase" | "lowercase" | "numbers" | "symbols" | "avoid_ambiguous", label: string) => (
+    <label className="chk">
+      <input type="checkbox" checked={opts[key]} onChange={(e) => set({ [key]: e.target.checked })} /> {label}
+    </label>
+  );
+  return (
+    <div className="pw-options">
+      <div className="seg">
+        <button className={opts.mode === "random" ? "on" : ""} onClick={() => set({ mode: "random" })}>
+          Random
+        </button>
+        <button className={opts.mode === "passphrase" ? "on" : ""} onClick={() => set({ mode: "passphrase" })}>
+          Passphrase
+        </button>
+      </div>
+      {opts.mode === "random" ? (
+        <>
+          <label className="slider">
+            Length <strong>{opts.length}</strong>
+            <input type="range" min={8} max={64} value={opts.length} onChange={(e) => set({ length: Number(e.target.value) })} />
+          </label>
+          <div className="chk-row">
+            {toggle("uppercase", "Upper")}
+            {toggle("lowercase", "Lower")}
+            {toggle("numbers", "Numbers")}
+            {toggle("symbols", "Symbols")}
+            {toggle("avoid_ambiguous", "Avoid look-alikes")}
+          </div>
+        </>
+      ) : (
+        <>
+          <label className="slider">
+            Words <strong>{opts.word_count}</strong>
+            <input type="range" min={3} max={8} value={opts.word_count} onChange={(e) => set({ word_count: Number(e.target.value) })} />
+          </label>
+          <div className="chk-row">
+            <label className="chk">
+              Separator{" "}
+              <select value={opts.separator} onChange={(e) => set({ separator: e.target.value })}>
+                <option value="-">- (hyphen)</option>
+                <option value=".">. (dot)</option>
+                <option value="_">_ (underscore)</option>
+                <option value=" ">space</option>
+                <option value="">none</option>
+              </select>
+            </label>
+            <label className="chk">
+              <input type="checkbox" checked={opts.capitalize} onChange={(e) => set({ capitalize: e.target.checked })} /> Capitalise
+            </label>
+            <label className="chk">
+              <input type="checkbox" checked={opts.include_number} onChange={(e) => set({ include_number: e.target.checked })} /> Add a number
+            </label>
+          </div>
+        </>
+      )}
+      <div className="big-row">
+        <code className="pw-preview">{preview}</code>
+        <button onClick={regenerate} title="Try another">
+          ↻
+        </button>
+        <button className="primary" disabled={!preview} onClick={() => props.onUse(preview)}>
+          Use Password
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const OPTIONS_KEY = "rcontact.passwordOptions";
+
+function loadOptions(): PasswordOptions {
+  try {
+    const raw = localStorage.getItem(OPTIONS_KEY);
+    if (raw) return { ...DEFAULT_PASSWORD_OPTIONS, ...JSON.parse(raw) };
+  } catch {
+    /* ignore */
+  }
+  return { ...DEFAULT_PASSWORD_OPTIONS };
+}
+
+function PasswordHistory(props: { history: PasswordHistoryEntry[]; copy: (text: string, what: string) => void }) {
+  const [shown, setShown] = useState<Set<number>>(new Set());
+  const rows = [...props.history].map((h, i) => ({ h, i })).reverse(); // newest first
+  return (
+    <ul className="pw-history">
+      {rows.map(({ h, i }) => (
+        <li key={i}>
+          <span className="muted">{h.changed_at ? new Date(h.changed_at).toLocaleString() : "Unknown date"}</span>
+          <code>{shown.has(i) ? h.password : "••••••••"}</code>
+          <button
+            onClick={() =>
+              setShown((s) => {
+                const n = new Set(s);
+                if (n.has(i)) n.delete(i);
+                else n.add(i);
+                return n;
+              })
+            }
+          >
+            {shown.has(i) ? "Hide" : "Show"}
+          </button>
+          <button onClick={() => props.copy(h.password, "Password")}>Copy</button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function TotpPanel(props: {
+  secret: string;
+  setSecret: (s: string) => void;
+  copy: (text: string, what: string) => void;
+}) {
+  const [code, setCode] = useState<TotpCode | null>(null);
+  const [err, setErr] = useState("");
+  const [showSecret, setShowSecret] = useState(!props.secret);
+  useEffect(() => {
+    if (!props.secret.trim()) {
+      setCode(null);
+      setErr("");
+      return;
+    }
+    let alive = true;
+    const tick = async () => {
+      try {
+        const c = await backend.totpCode(props.secret);
+        if (alive) {
+          setCode(c);
+          setErr("");
+        }
+      } catch (e) {
+        if (alive) {
+          setCode(null);
+          setErr(errorText(e));
+        }
+      }
+    };
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [props.secret]);
+  const pretty = code ? (code.code.length === 6 ? `${code.code.slice(0, 3)} ${code.code.slice(3)}` : code.code) : "––– –––";
+  return (
+    <div className="totp">
+      <label className="big-field">
+        <span>2FA secret (Base32 key or otpauth:// link)</span>
+        <div className="big-row">
+          <input
+            type={showSecret ? "text" : "password"}
+            value={props.secret}
+            placeholder="e.g. JBSW Y3DP EHPK 3PXP"
+            onChange={(e) => props.setSecret(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <button className="big-btn" onClick={() => setShowSecret(!showSecret)}>
+            {showSecret ? "🙈 Hide" : "👁 Show"}
+          </button>
+        </div>
+      </label>
+      {err && props.secret.trim() && <p className="error">{err}</p>}
+      {code && (
+        <div className="totp-code">
+          <span className="code" aria-live="polite">
+            {pretty}
+          </span>
+          <span className="countdown" title="Seconds until the code changes">
+            <span className="bar" style={{ width: `${(code.seconds_remaining / code.period) * 100}%` }} />
+            <span className="secs">{code.seconds_remaining}s</span>
+          </span>
+          <button className="big-btn primary" onClick={() => props.copy(code.code, "Code")}>
+            Copy Code
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LoginCard(props: {
+  cred: CredentialEntry;
+  onChange: (c: CredentialEntry) => void;
+  onRemove: () => void;
+  notify: (msg: string) => void;
+}) {
+  const [show, setShow] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const c = props.cred;
+  const [totpOn, setTotpOn] = useState(!!c.totp_secret);
+  const set = (patch: Partial<CredentialEntry>) => props.onChange({ ...c, ...patch, updated_at: Date.now() });
+  const copy = async (text: string, what: string) => {
+    if (!text) return;
+    try {
+      await backend.copySecret(text, CLEAR_SECS);
+      props.notify(what === "Username" ? `${what} copied` : `${what} copied — clipboard clears in ${CLEAR_SECS} seconds`);
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+  };
+  const usePassword = (pw: string) => {
+    if (c.password && !window.confirm("Replace the current password with a new one?")) return;
+    set({ password: pw });
+    setShow(true);
+  };
+  const generate = async () => {
+    if (c.password && !window.confirm("Replace the current password with a new one?")) return;
+    try {
+      set({ password: await backend.generatePasswordWith(loadOptions()) });
+      setShow(true);
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+  };
+  const toggleTotp = () => {
+    if (totpOn) {
+      if (c.totp_secret && !window.confirm("Turn off 2FA codes for this login? The saved 2FA secret will be removed when you Save.")) return;
+      set({ totp_secret: "" });
+      setTotpOn(false);
+    } else {
+      setTotpOn(true);
+    }
+  };
+  const history = c.password_history ?? [];
+  return (
+    <div className="login-card">
+      <div className="login-head">
+        <input
+          className="login-label"
+          value={c.label}
+          placeholder="What is this login for? (e.g. MyGov)"
+          onChange={(e) => set({ label: e.target.value })}
+        />
+        <button className="icon-btn danger" onClick={props.onRemove} aria-label="Remove login" title="Remove login">
+          🗑
+        </button>
+      </div>
+      <label className="big-field">
+        <span>Website</span>
+        <div className="big-row">
+          <input value={c.url} placeholder="https://" onChange={(e) => set({ url: e.target.value })} spellCheck={false} />
+          <button
+            type="button"
+            className="big-btn"
+            disabled={!c.url.trim()}
+            onClick={async () => {
+              try {
+                await backend.openUrl(c.url);
+              } catch (e) {
+                props.notify(errorText(e));
+              }
+            }}
+          >
+            🌐 Open
+          </button>
+        </div>
+      </label>
+      <label className="big-field">
+        <span>Username</span>
+        <div className="big-row">
+          <input value={c.username} onChange={(e) => set({ username: e.target.value })} spellCheck={false} autoComplete="off" />
+          <button className="big-btn" onClick={() => copy(c.username, "Username")}>
+            Copy Username
+          </button>
+        </div>
+      </label>
+      <label className="big-field">
+        <span>Password</span>
+        <div className="big-row">
+          <input
+            className="password-input"
+            type={show ? "text" : "password"}
+            value={c.password}
+            onChange={(e) => set({ password: e.target.value })}
+            spellCheck={false}
+            autoComplete="new-password"
+          />
+          <button className="big-btn" onClick={() => setShow(!show)}>
+            {show ? "🙈 Hide" : "👁 Show"}
+          </button>
+          <button className="big-btn primary" onClick={() => copy(c.password, "Password")}>
+            Copy Password
+          </button>
+        </div>
+      </label>
+      <div className="login-foot">
+        <button onClick={generate}>🎲 Generate Password</button>
+        <button className={showOptions ? "on" : ""} onClick={() => setShowOptions(!showOptions)} aria-expanded={showOptions}>
+          ⚙ Options
+        </button>
+        {history.length > 0 && (
+          <button className={showHistory ? "on" : ""} onClick={() => setShowHistory(!showHistory)} aria-expanded={showHistory}>
+            History ({history.length})
+          </button>
+        )}
+        <button className={totpOn ? "on" : ""} onClick={toggleTotp} aria-pressed={totpOn}>
+          2FA Code ({totpOn ? "On" : "Off"})
+        </button>
+        <input className="login-notes" value={c.notes} placeholder="Notes (optional)" onChange={(e) => set({ notes: e.target.value })} />
+      </div>
+      {showOptions && <PasswordOptionsPanel onUse={usePassword} notify={props.notify} />}
+      {showHistory && history.length > 0 && <PasswordHistory history={history} copy={copy} />}
+      {totpOn && <TotpPanel secret={c.totp_secret ?? ""} setSecret={(s) => set({ totp_secret: s })} copy={copy} />}
+    </div>
+  );
+}
+
+function SuggestionBanner(props: {
+  scan: NoteScan;
+  onExtract: (s: CredentialSuggestion) => void;
+  busy: boolean;
+}) {
+  return (
+    <div className="banner warn">
+      <strong>🔑 Found what looks like a password in the notes.</strong>
+      <p>Move it into a secure login below. Your original note stays exactly as it is.</p>
+      {props.scan.suggestions.map((s, i) => (
+        <div className="suggestion" key={i}>
+          <span>
+            <strong>{s.label}</strong>
+            {s.username && <> · user <code>{s.username}</code></>} · {s.is_pin ? "PIN" : "password"} <code>••••••</code>{" "}
+            <span className="muted">({s.source_field === "note1" ? "Note 1" : "Note 2"})</span>
+          </span>
+          <button className="primary" disabled={props.busy} onClick={() => props.onExtract(s)}>
+            Move into a Login
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function LoginsTab(props: {
+  draft: Contact;
+  setDraft: (c: Contact) => void;
+  scan: NoteScan | null;
+  isNew: boolean;
+  dirty: boolean;
+  onExtract: (s: CredentialSuggestion) => Promise<void>;
+  notify: (msg: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const { draft, setDraft } = props;
+  const update = (i: number, c: CredentialEntry) =>
+    setDraft({ ...draft, credentials: draft.credentials.map((x, j) => (j === i ? c : x)) });
+  const extract = async (s: CredentialSuggestion) => {
+    if (props.dirty) {
+      props.notify("Please Save your changes first.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await props.onExtract(s);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="logins">
+      {props.scan?.flagged && !props.isNew && <SuggestionBanner scan={props.scan} onExtract={extract} busy={busy} />}
+      {draft.credentials.length === 0 && <p className="muted">No logins saved for this contact yet.</p>}
+      {draft.credentials.map((c, i) => (
+        <LoginCard
+          key={c.id}
+          cred={c}
+          onChange={(nc) => update(i, nc)}
+          onRemove={() => {
+            if (window.confirm(`Remove the login "${c.label || "untitled"}"?`))
+              setDraft({ ...draft, credentials: draft.credentials.filter((_, j) => j !== i) });
+          }}
+          notify={props.notify}
+        />
+      ))}
+      <button
+        className="add-login"
+        onClick={() =>
+          setDraft({
+            ...draft,
+            credentials: [
+              ...draft.credentials,
+              newCredential({ label: draft.company || [draft.first_name, draft.last_name].filter(Boolean).join(" ") }),
+            ],
+          })
+        }
+      >
+        + Add Login
+      </button>
+    </div>
+  );
+}

@@ -1,0 +1,16 @@
+# /etc/caddy/Caddyfile — HTTPS in front of rcontact-sync-server.
+# Replace sync.example.com with your DNS name (an A/AAAA record pointing at
+# this machine, ports 80 + 443 reachable). Caddy gets and renews the
+# Let's Encrypt certificate automatically. Caddy's access logs (if you enable
+# them) redact the Authorization header by default.
+
+sync.example.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:8787
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+}

@@ -1,0 +1,592 @@
+import { useEffect, useState } from "react";
+import { backend, errorText } from "../api";
+import type {
+  Contact,
+  ImportStats,
+  QuickUnlockStatus,
+  ShareTarget,
+  SyncConfigView,
+  TransferResult,
+  UpdateStatus,
+  VaultInfo,
+} from "../types";
+import { Field } from "./Field";
+import { useIsMobileApp } from "../hooks";
+import { Modal } from "./Modal";
+
+function PasswordPair(props: { pw: string; pw2: string; setPw: (v: string) => void; setPw2: (v: string) => void }) {
+  return (
+    <>
+      <Field label="Master password" type="password" value={props.pw} onChange={props.setPw} autoComplete="new-password" />
+      <Field label="Type it again" type="password" value={props.pw2} onChange={props.setPw2} autoComplete="new-password" />
+      <p className="hint">
+        Use a phrase you will remember, e.g. <em>three random words + a number</em>. There is no way to recover a vault if
+        this password is lost — write it down and keep it somewhere safe.
+      </p>
+    </>
+  );
+}
+
+function pwProblem(pw: string, pw2: string): string | null {
+  if (pw.length < 8) return "Please use at least 8 characters.";
+  if (pw !== pw2) return "The two passwords don't match.";
+  return null;
+}
+
+export function NewVaultDialog(props: { onClose: () => void; onCreated: (v: VaultInfo) => void }) {
+  const [name, setName] = useState("");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const submit = async () => {
+    const p = !name.trim() ? "Please give the vault a name." : pwProblem(pw, pw2);
+    if (p) return setErr(p);
+    setBusy(true);
+    try {
+      props.onCreated(await backend.createVault(name.trim(), pw));
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="New Vault" onClose={props.onClose}>
+      <Field label="Vault name" value={name} onChange={setName} placeholder="e.g. Family Phone Book" />
+      <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />
+      {err && <p className="error">{err}</p>}
+      <div className="modal-actions">
+        <button onClick={props.onClose}>Cancel</button>
+        <button className="primary" disabled={busy} onClick={submit}>
+          {busy ? "Creating…" : "Create Vault"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function ImportDialog(props: { onClose: () => void; onImported: (v: VaultInfo, s: ImportStats) => void }) {
+  const [path, setPath] = useState("");
+  const [name, setName] = useState("");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const pick = async () => {
+    try {
+      const p = await backend.pickImportSource();
+      if (p) {
+        setPath(p);
+        if (!name) setName(p.split(/[\\/]/).pop()!.replace(/\.mdb$/i, ""));
+      }
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  const submit = async () => {
+    const p = !path ? "Choose the .MDB file first." : !name.trim() ? "Please name the vault." : pwProblem(pw, pw2);
+    if (p) return setErr(p);
+    setBusy(true);
+    setErr("");
+    try {
+      const out = await backend.importMdb(path, name.trim(), pw);
+      props.onImported(out.vault, out.stats);
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Import METZ Phones Pro database" onClose={props.onClose}>
+      <p className="hint">
+        Each <code>.MDB</code> becomes its own encrypted vault. Your original file is only read, never changed.
+      </p>
+      <div className="row">
+        <Field label="METZ database (.MDB)" value={path} onChange={setPath} placeholder="/path/to/contacts.MDB" wide />
+        {!backend.isMock && <button onClick={pick}>Browse…</button>}
+      </div>
+      <Field label="Vault name" value={name} onChange={setName} />
+      <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />
+      {err && <p className="error">{err}</p>}
+      <div className="modal-actions">
+        <button onClick={props.onClose}>Cancel</button>
+        <button className="primary" disabled={busy} onClick={submit}>
+          {busy ? "Importing… (this takes a moment)" : "Import"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function ImportResultDialog(props: { stats: ImportStats; onClose: () => void }) {
+  const s = props.stats;
+  return (
+    <Modal title="Import finished" onClose={props.onClose}>
+      <table className="stats">
+        <tbody>
+          <tr><td>Contacts</td><td>{s.contacts}</td></tr>
+          <tr><td>Categories</td><td>{s.categories}</td></tr>
+          <tr><td>Phone numbers</td><td>{s.phones}</td></tr>
+          <tr><td>Email addresses</td><td>{s.emails}</td></tr>
+          <tr><td>Extra addresses</td><td>{s.addresses}</td></tr>
+          <tr><td>Web sites</td><td>{s.websites}</td></tr>
+          <tr><td>Dates</td><td>{s.dates}</td></tr>
+          <tr><td>Call log entries</td><td>{s.call_log_entries}</td></tr>
+        </tbody>
+      </table>
+      {s.flagged_notes > 0 && (
+        <p className="banner warn">
+          🔑 {s.flagged_notes} contacts have notes that look like they contain passwords or PINs. They are marked with a key
+          in the list — open one and use the <strong>Logins</strong> tab to move them into secure logins.
+        </p>
+      )}
+      <div className="modal-actions">
+        <button className="primary" onClick={props.onClose}>
+          Done
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function JoinDialog(props: { onClose: () => void; onJoined: (v: VaultInfo) => void }) {
+  const [url, setUrl] = useState("https://");
+  const [token, setToken] = useState("");
+  const [vaultId, setVaultId] = useState("");
+  const [name, setName] = useState("");
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const submit = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      props.onJoined(await backend.joinVault(url.trim(), token.trim(), vaultId.trim(), pw, name.trim() || "Synced vault"));
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Add a synced vault to this device" onClose={props.onClose}>
+      <p className="hint">Copy these from Settings → Sync on a device that already has the vault.</p>
+      <Field label="Sync server address" value={url} onChange={setUrl} />
+      <Field label="Sync token" type="password" value={token} onChange={setToken} />
+      <Field label="Vault ID" value={vaultId} onChange={setVaultId} />
+      <Field label="Name on this device" value={name} onChange={setName} />
+      <Field label="Master password" type="password" value={pw} onChange={setPw} autoComplete="current-password" />
+      {err && <p className="error">{err}</p>}
+      <div className="modal-actions">
+        <button onClick={props.onClose}>Cancel</button>
+        <button className="primary" disabled={busy} onClick={submit}>
+          {busy ? "Downloading…" : "Add Vault"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function SettingsDialog(props: {
+  vault: VaultInfo;
+  onClose: () => void;
+  onSaved: () => void;
+  onImport: () => void;
+  onEmergencySheet: () => void;
+  notify: (msg: string) => void;
+}) {
+  const [cfg, setCfg] = useState<SyncConfigView | null>(null);
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const [oldPw, setOldPw] = useState("");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const mobileApp = useIsMobileApp();
+  const [appVersion, setAppVersion] = useState("");
+  const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
+  const [quickPw, setQuickPw] = useState("");
+  const [quickMsg, setQuickMsg] = useState("");
+  useEffect(() => {
+    backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
+  }, []);
+  const setQuickUnlock = async (enabled: boolean) => {
+    setQuickMsg("");
+    try {
+      await backend.setQuickUnlock(enabled, enabled ? quickPw : null);
+      setQuickPw("");
+      setQuick({ supported: true, enabled });
+      setQuickMsg(enabled ? "Quick Unlock is on for this vault on this device." : "Quick Unlock is off — the stored key was deleted.");
+    } catch (e) {
+      setQuickMsg(errorText(e));
+    }
+  };
+  const exportBackup = async () => {
+    try {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const safe = props.vault.name.replace(/[^A-Za-z0-9_-]+/g, "_") || "vault";
+      const dest = await backend.exportBackup(`${safe}-backup-${stamp}.vault`);
+      if (dest) props.notify(`Encrypted backup saved to ${dest}`);
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+  };
+  const [checking, setChecking] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState("");
+  const [found, setFound] = useState<UpdateStatus | null>(null);
+  useEffect(() => {
+    backend.appVersion().then(setAppVersion).catch(() => {});
+  }, []);
+  const checkUpdates = async () => {
+    setChecking(true);
+    setUpdateMsg("");
+    setFound(null);
+    try {
+      const s = await backend.checkForUpdate();
+      if (s.available) {
+        setFound(s);
+        setUpdateMsg(`rContact v${s.version} is available.`);
+      } else {
+        setUpdateMsg(s.message ?? "You're on the latest version.");
+      }
+    } catch (e) {
+      setUpdateMsg(errorText(e));
+    } finally {
+      setChecking(false);
+    }
+  };
+  const installUpdate = async () => {
+    setChecking(true);
+    try {
+      await backend.installUpdate(); // relaunches on success
+    } catch (e) {
+      setUpdateMsg(errorText(e));
+      setChecking(false);
+    }
+  };
+  useEffect(() => {
+    backend.getSyncConfig().then((c) => {
+      setCfg(c);
+      setUrl(c?.server_url ?? "https://");
+    });
+  }, []);
+  const saveSync = async () => {
+    setErr("");
+    try {
+      await backend.setSyncConfig(url.trim(), token.trim());
+      setMsg("Sync settings saved.");
+      props.onSaved();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  const changePw = async () => {
+    const p = pwProblem(pw, pw2);
+    if (p) return setErr(p);
+    setErr("");
+    try {
+      await backend.changePassword(oldPw, pw);
+      setMsg("Master password changed.");
+      setOldPw("");
+      setPw("");
+      setPw2("");
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  return (
+    <Modal title={`Settings — ${props.vault.name}`} onClose={props.onClose} wide>
+      <h3>Sync</h3>
+      <p className="hint">
+        Everything is encrypted on this device before it is sent. The server only ever stores scrambled data.
+      </p>
+      <Field label="Sync server address" value={url} onChange={setUrl} placeholder="https://sync.example.com" />
+      <Field
+        label={cfg?.has_token ? "Sync token (leave empty to keep current)" : "Sync token"}
+        type="password"
+        value={token}
+        onChange={setToken}
+      />
+      <Field label="Vault ID (needed to add this vault on another device)" value={props.vault.vault_id} />
+      <div className="modal-actions">
+        <button className="primary" onClick={saveSync}>
+          Save Sync Settings
+        </button>
+      </div>
+      <h3>Backup &amp; recovery</h3>
+      <p className="hint">
+        The backup is a copy of the encrypted vault file — it opens with the same master password. Keep it on a USB stick
+        or another computer. The emergency sheet holds everything except the password, which you write by hand.
+      </p>
+      <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+        {!mobileApp && (
+          <button onClick={exportBackup} disabled={backend.isMock}>
+            💾 Export Encrypted Backup
+          </button>
+        )}
+        <button onClick={props.onEmergencySheet}>🖨 Print Emergency Sheet</button>
+      </div>
+      {quick?.supported && (
+        <>
+          <h3>Quick Unlock</h3>
+          <p className="hint">
+            Open this vault on this device without typing the master password. The vault key is kept in your system's
+            keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this
+            computer account could open the vault — only turn this on for a device you alone use.
+          </p>
+          {quick.enabled ? (
+            <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+              <button onClick={() => setQuickUnlock(false)}>Turn Quick Unlock Off</button>
+            </div>
+          ) : (
+            <>
+              <Field label="Master password (to turn Quick Unlock on)" type="password" value={quickPw} onChange={setQuickPw} />
+              <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+                <button onClick={() => setQuickUnlock(true)} disabled={!quickPw}>
+                  Turn Quick Unlock On
+                </button>
+              </div>
+            </>
+          )}
+          {quickMsg && <p className="hint">{quickMsg}</p>}
+        </>
+      )}
+      {!mobileApp && (
+        <>
+          <h3>Import</h3>
+          <p className="hint">
+            Moving over from METZ Phones Pro? Import a <code>.MDB</code> database into a new, separate vault. Your original
+            file is only read, never changed.
+          </p>
+          <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+            <button onClick={props.onImport}>Import .MDB database…</button>
+          </div>
+        </>
+      )}
+      <h3>About &amp; updates</h3>
+      <p className="hint">
+        rContact {appVersion ? `v${appVersion}` : ""} — updates are downloaded from GitHub Releases and checked against a
+        signature before they are installed.
+      </p>
+      {!mobileApp && (
+        <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+          <button onClick={checkUpdates} disabled={checking}>
+            {checking && !found ? "Checking…" : "Check for Updates"}
+          </button>
+          {found && (
+            <button className="primary" onClick={installUpdate} disabled={checking}>
+              Update &amp; Restart
+            </button>
+          )}
+        </div>
+      )}
+      {updateMsg && <p className="hint">{updateMsg}</p>}
+      <h3>Change master password</h3>
+      <Field label="Current password" type="password" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
+      <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />
+      <div className="modal-actions">
+        <button onClick={changePw}>Change Password</button>
+      </div>
+      {msg && <p className="ok">{msg}</p>}
+      {err && <p className="error">{err}</p>}
+    </Modal>
+  );
+}
+
+/**
+ * "Move…" → **Move to another vault** (default) with an optional
+ * "Keep a copy in this vault" (the older linked-copy / share behaviour).
+ */
+export function MoveDialog(props: {
+  contact: Contact;
+  onClose: () => void;
+  onDone: (result: TransferResult) => void;
+}) {
+  const [targets, setTargets] = useState<ShareTarget[] | null>(null);
+  const [path, setPath] = useState("");
+  const [pw, setPw] = useState("");
+  const [includeNotes, setIncludeNotes] = useState(false);
+  const [includeLogins, setIncludeLogins] = useState(false);
+  const [keepCopy, setKeepCopy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const c = props.contact;
+  const links = c.shared_links ?? [];
+  useEffect(() => {
+    backend
+      .shareTargets()
+      .then((t) => {
+        setTargets(t);
+        if (t.length > 0) setPath(t[0].path);
+      })
+      .catch((e) => setErr(errorText(e)));
+  }, []);
+  const target = targets?.find((t) => t.path === path);
+  const hasNotes = !!(c.note1.trim() || c.note2.trim());
+  const hasLogins = c.credentials.length > 0;
+  const leftBehind: string[] = [];
+  if (hasNotes && !includeNotes) leftBehind.push("Notes");
+  if (hasLogins && !includeLogins) leftBehind.push("Logins");
+  const showWarning = !keepCopy && leftBehind.length > 0;
+  const verb = keepCopy ? "Copy" : "Move";
+  const go = async () => {
+    if (!target) return;
+    if (target.needs_password && !pw)
+      return setErr(`Please enter the master password of the vault you are ${keepCopy ? "copying" : "moving"} into.`);
+    setBusy(true);
+    setErr("");
+    try {
+      const result = await backend.shareContact(c.id, target.path, pw || null, includeNotes, includeLogins, keepCopy);
+      props.onDone(result);
+    } catch (e) {
+      setErr(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Move to another vault" onClose={props.onClose}>
+      <p className="hint">
+        Moves this contact into another vault (for example a shared company vault), so there is one place to keep it up to
+        date. It is encrypted with that vault's own password — this vault's key is never shared.
+      </p>
+      {links.length > 0 && (
+        <ul className="share-links">
+          {links.map((l) => (
+            <li key={l.target_vault_id}>
+              Already has a copy in <strong>{l.target_vault_name || "another vault"}</strong> (
+              {new Date(l.shared_at).toLocaleString()}) — that copy will be updated instead of adding another.
+            </li>
+          ))}
+        </ul>
+      )}
+      {targets && targets.length === 0 && (
+        <p className="muted">There is no other vault to move into yet. Create one with + New Vault.</p>
+      )}
+      {targets && targets.length > 0 && (
+        <>
+          <label className="field">
+            <span className="field-label">Move to vault</span>
+            <select value={path} onChange={(e) => setPath(e.target.value)}>
+              {targets.map((t) => (
+                <option key={t.path} value={t.path}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {target?.needs_password && (
+            <Field label="That vault's master password" type="password" value={pw} onChange={setPw} autoComplete="off" />
+          )}
+          <label className="chk big-chk">
+            <input type="checkbox" checked={includeNotes} onChange={(e) => setIncludeNotes(e.target.checked)} /> Include Notes
+            <span className="muted"> — off by default; notes often hold private passwords</span>
+          </label>
+          <label className="chk big-chk">
+            <input type="checkbox" checked={includeLogins} onChange={(e) => setIncludeLogins(e.target.checked)} /> Include Logins
+            <span className="muted"> — off by default; copies usernames &amp; passwords</span>
+          </label>
+          {showWarning && (
+            <p className="move-warning" role="alert">
+              ⚠ This contact has {leftBehind.join(" and ")} that {leftBehind.length > 1 ? "are" : "is"} unchecked and won't be
+              moved. Tick them to include them, or tick 'Keep a copy here' to keep them private in this vault.
+            </p>
+          )}
+          <label className="chk secondary-chk">
+            <input type="checkbox" checked={keepCopy} onChange={(e) => setKeepCopy(e.target.checked)} /> Keep a copy in this vault
+            <span className="muted"> — keeps this contact here too and links the two copies</span>
+          </label>
+        </>
+      )}
+      {err && <p className="error">{err}</p>}
+      <div className="modal-actions">
+        <button onClick={props.onClose}>Cancel</button>
+        <button className="primary" onClick={go} disabled={busy || !target}>
+          {busy ? `${keepCopy ? "Copying" : "Moving"}…` : `${verb} Contact`}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Printable emergency sheet. Contains how to recover the vault, but never the
+ * master password or any vault contents — there are blank lines to write the
+ * password by hand.
+ */
+export function EmergencySheet(props: { vault: VaultInfo; onClose: () => void }) {
+  const [serverUrl, setServerUrl] = useState<string | null>(null);
+  useEffect(() => {
+    backend
+      .getSyncConfig()
+      .then((c) => setServerUrl(c?.server_url ?? null))
+      .catch(() => setServerUrl(null));
+  }, []);
+  useEffect(() => {
+    document.body.classList.add("printing-sheet");
+    return () => document.body.classList.remove("printing-sheet");
+  }, []);
+  return (
+    <div className="sheet-overlay">
+      <div className="sheet-toolbar no-print">
+        <button className="primary" onClick={() => window.print()}>
+          🖨 Print
+        </button>
+        <button onClick={props.onClose}>Close</button>
+      </div>
+      <article className="emergency-sheet">
+        <h1>rContact — Emergency Sheet</h1>
+        <p className="sheet-sub">Keep this page somewhere safe, such as a home safe or with your will.</p>
+        <table>
+          <tbody>
+            <tr>
+              <th>Vault name</th>
+              <td>{props.vault.name}</td>
+            </tr>
+            <tr>
+              <th>Vault ID</th>
+              <td className="mono">{props.vault.vault_id}</td>
+            </tr>
+            <tr>
+              <th>Sync server</th>
+              <td className="mono">{serverUrl || "Not configured (vault lives only on this device and its backups)"}</td>
+            </tr>
+            <tr>
+              <th>Printed</th>
+              <td>{new Date().toLocaleDateString()}</td>
+            </tr>
+          </tbody>
+        </table>
+        <h2>Master password (write by hand)</h2>
+        <div className="write-lines">
+          <span />
+          <span />
+          <span />
+        </div>
+        <h2>How to get back in</h2>
+        <ol>
+          <li>Install rContact from github.com/mjoconr/rContact/releases on a computer or phone.</li>
+          <li>
+            If you have a backup file (<em>.vault</em>): copy it into rContact's vault folder (see the README), open rContact
+            and unlock it with the master password above.
+          </li>
+          <li>
+            If the vault is synced: choose <strong>Add Synced Vault</strong>, enter the sync server address above, the sync
+            token from whoever runs the server, the Vault ID above, and the master password.
+          </li>
+          <li>
+            There is <strong>no password reset</strong>. Without the master password nobody — including the author — can
+            open this vault.
+          </li>
+        </ol>
+        <h2>Notes</h2>
+        <div className="write-lines">
+          <span />
+          <span />
+        </div>
+      </article>
+    </div>
+  );
+}

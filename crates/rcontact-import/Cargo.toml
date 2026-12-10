@@ -1,0 +1,25 @@
+[package]
+name = "rcontact-import"
+description = "Importer for METZ Phones Pro v8.00 (METZPHO v800) Access .MDB databases"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rcontact-import"
+path = "src/bin/rcontact-import.rs"
+
+[dependencies]
+rcontact-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+csv.workspace = true
+clap.workspace = true
+rpassword.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

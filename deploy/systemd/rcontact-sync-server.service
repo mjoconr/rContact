@@ -1,0 +1,47 @@
+# rContact zero-knowledge sync server.
+# Install: see "Proxmox LXC / systemd deployment" in the top-level README.md
+#   sudo install -m 0644 rcontact-sync-server.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now rcontact-sync-server
+
+[Unit]
+Description=rContact sync server (zero-knowledge)
+Documentation=https://github.com/mjoconr/rContact
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rcontact
+Group=rcontact
+# RCONTACT_SYNC_DB, RCONTACT_SYNC_BIND, RCONTACT_SYNC_TOKENS (or RCONTACT_SYNC_TOKEN)
+EnvironmentFile=/etc/rcontact/sync.env
+ExecStart=/usr/local/bin/rcontact-sync-server
+Restart=on-failure
+RestartSec=3
+
+# --- Hardening -----------------------------------------------------------
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/rcontact
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

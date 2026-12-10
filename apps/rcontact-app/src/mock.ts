@@ -1,0 +1,405 @@
+// Browser preview backend. Synthetic demo data only — never real records.
+import { openUrlInBrowser, type Backend } from "./api";
+import type {
+  Contact,
+  ContactSummary,
+  CredentialSuggestion,
+  NoteScan,
+  PasswordOptions,
+  TotpCode,
+  VaultFile,
+  VaultInfo,
+} from "./types";
+import { DEFAULT_PASSWORD_OPTIONS, newContact, newCredential } from "./types";
+
+const DEMO_PASSWORD = "demo";
+
+function demoContacts(): Contact[] {
+  const mk = (p: Partial<Contact>): Contact => ({ ...newContact(), id: crypto.randomUUID(), ...p });
+  return [
+    mk({
+      row_num: 1,
+      company: "Australian Government",
+      last_name: "",
+      first_name: "",
+      phone: "13 23 07",
+      websites: [{ label: "Web Site", value: "https://my.gov.au" }],
+      categories: ["Government"],
+      note1: "MyGov\nlogin: ron.demo\npassword: Demo#Pass123",
+    }),
+    mk({
+      row_num: 2,
+      company: "PayPal",
+      websites: [{ label: "Web Site", value: "https://paypal.com" }],
+      credentials: [
+        newCredential({ label: "PayPal", url: "https://paypal.com", username: "ron@example.com", password: "Sample-Only-9x" }),
+      ],
+    }),
+    mk({
+      row_num: 3,
+      first_name: "Rowan",
+      last_name: "Example",
+      address: { label: "Main", street: "1 Sample Street", city: "Adelaide", state: "SA", zip: "5000", country: "Australia" },
+      phone: "08 8000 0000",
+      phone_type: "Home",
+      phones: [{ label: "Mobile", value: "0400 000 000" }],
+      email: "ron@example.com",
+      categories: ["Family"],
+      note1: "Brother. Prefers phone calls.",
+      dates: [{ label: "Birthday", value: "1960-01-01" }],
+    }),
+    mk({ row_num: 4, company: "Bunnings Warehouse", phone: "08 8000 1111", note2: "Card PIN 1234" }),
+    mk({ row_num: 5, first_name: "Alice", last_name: "Zed", company: "Fabrikam Demo", phone: "08 8000 2222" }),
+    mk({ row_num: 6, company: "3D Printing Co", phone: "08 8000 3333" }),
+  ];
+}
+
+const KW = /(?:^|[\s,;])(password|passwd|pwd|pw|pass|pin|login|user(?:name)?)\s*(?:[:=#]|\bis\b)\s*([^\s,;]+)/gi;
+
+export function mockScan(c: Contact): NoteScan {
+  const suggestions: CredentialSuggestion[] = [];
+  for (const field of ["note1", "note2"] as const) {
+    let user = "";
+    for (const m of c[field].matchAll(KW)) {
+      const kw = m[1].toLowerCase();
+      if (kw.startsWith("user") || kw === "login") {
+        user = m[2];
+        continue;
+      }
+      if (c.credentials.some((cr) => cr.password === m[2])) continue;
+      suggestions.push({
+        source_field: field,
+        label: c.company || `${c.first_name} ${c.last_name}`.trim() || "Login",
+        url: c.websites[0]?.value ?? "",
+        username: user,
+        password: m[2],
+        is_pin: kw === "pin",
+        confidence: "high",
+        lines: [],
+      });
+      user = "";
+    }
+    const bare = /pin\s+(\d{4,8})/i.exec(c[field]);
+    if (bare && !suggestions.some((s) => s.password === bare[1]) && !c.credentials.some((cr) => cr.password === bare[1])) {
+      suggestions.push({
+        source_field: field,
+        label: c.company || "PIN",
+        url: "",
+        username: "",
+        password: bare[1],
+        is_pin: true,
+        confidence: "high",
+        lines: [],
+      });
+    }
+  }
+  return { flagged: suggestions.length > 0, suggestions };
+}
+
+function sortKey(c: Contact): string {
+  return (c.last_name || c.company || c.first_name).trim().toLowerCase();
+}
+
+function summary(c: Contact): ContactSummary {
+  const key = sortKey(c);
+  const ch = key.charAt(0).toUpperCase();
+  const person = [c.last_name, c.first_name].filter(Boolean).join(", ");
+  return {
+    id: c.id,
+    row_num: c.row_num,
+    company: c.company,
+    last_name: c.last_name,
+    first_name: c.first_name,
+    display_name: person || c.company,
+    letter: /[A-Z]/.test(ch) ? ch : "#",
+    phone: c.phone,
+    has_logins: c.credentials.length > 0,
+    login_count: c.credentials.length,
+    flagged_notes: mockScan(c).flagged,
+    is_conflict_copy: !!c.conflict_of,
+    shared_count: c.shared_links?.length ?? 0,
+    snippet: null,
+  };
+}
+
+const rnd = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+
+const MOCK_WORDS =
+  "apple brave cloud dance eagle fable grape honey igloo jolly koala lemon maple noble ocean panda quilt river solar tiger umbrella velvet wagon yacht zebra amber bloom candle delta ember frost garden harbor island jungle kettle lilac meadow".split(" ");
+
+function mockGenerate(o: PasswordOptions): string {
+  if (o.mode === "passphrase") {
+    const n = Math.min(8, Math.max(3, o.word_count));
+    const words = Array.from({ length: n }, () => {
+      const w = MOCK_WORDS[rnd(MOCK_WORDS.length)];
+      return o.capitalize ? w[0].toUpperCase() + w.slice(1) : w;
+    });
+    if (o.include_number) words[rnd(n)] += String(2 + rnd(8));
+    return words.join(o.separator.slice(0, 3));
+  }
+  const strip = (set: string) => (o.avoid_ambiguous ? [...set].filter((c) => !"0Oo1lI".includes(c)).join("") : set);
+  const sets = [
+    o.lowercase && strip("abcdefghijklmnopqrstuvwxyz"),
+    o.uppercase && strip("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+    o.numbers && strip("0123456789"),
+    o.symbols && strip((o.custom_symbols || "").replace(/\s/g, "") || "!@#$%&*?-_+="),
+  ].filter((x): x is string => !!x);
+  if (sets.length === 0) sets.push(strip("abcdefghijklmnopqrstuvwxyz"));
+  const all = sets.join("");
+  const chars = sets.map((set) => set[rnd(set.length)]);
+  while (chars.length < Math.min(64, Math.max(8, o.length))) chars.push(all[rnd(all.length)]);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = rnd(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
+
+/** RFC 6238 in the browser preview (the app uses the Rust implementation). */
+async function mockTotp(input: string): Promise<TotpCode> {
+  let secret = input.trim();
+  let period = 30;
+  let digits = 6;
+  let algo = "SHA-1";
+  if (/^otpauth:\/\//i.test(secret)) {
+    if (!/^otpauth:\/\/totp\//i.test(secret)) throw "only time-based (TOTP) 2FA codes are supported";
+    const q = new URLSearchParams(secret.split("?")[1] ?? "");
+    secret = q.get("secret") ?? "";
+    period = Number(q.get("period") ?? 30) || 30;
+    digits = Number(q.get("digits") ?? 6) || 6;
+    algo = ({ SHA256: "SHA-256", SHA512: "SHA-512" } as Record<string, string>)[(q.get("algorithm") ?? "").toUpperCase()] ?? "SHA-1";
+  }
+  const clean = secret.replace(/[\s=-]/g, "").toUpperCase();
+  if (!clean || /[^A-Z2-7]/.test(clean)) throw "2FA secret must be Base32 (letters A–Z and digits 2–7)";
+  const bytes: number[] = [];
+  let buf = 0;
+  let bits = 0;
+  for (const ch of clean) {
+    buf = (buf << 5) | "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buf >> bits) & 0xff);
+    }
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const counter = Math.floor(now / period);
+  const msg = new ArrayBuffer(8);
+  new DataView(msg).setUint32(4, counter);
+  new DataView(msg).setUint32(0, Math.floor(counter / 2 ** 32));
+  const key = await crypto.subtle.importKey("raw", new Uint8Array(bytes), { name: "HMAC", hash: algo }, false, ["sign"]);
+  const h = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
+  const off = h[h.length - 1] & 15;
+  const bin = ((h[off] & 0x7f) << 24) | (h[off + 1] << 16) | (h[off + 2] << 8) | h[off + 3];
+  return {
+    code: String(bin % 10 ** digits).padStart(digits, "0"),
+    seconds_remaining: period - (now % period),
+    period,
+  };
+}
+
+function haystack(c: Contact): string {
+  return [
+    c.first_name, c.last_name, c.company, c.phone, c.email, c.note1, c.note2, c.address.city, c.address.street,
+    ...c.categories, ...c.phones.map((p) => p.value), ...c.credentials.map((cr) => `${cr.label} ${cr.username} ${cr.url}`),
+  ]
+    .join(" ")
+    .toLowerCase();
+}
+
+export function createMockBackend(): Backend {
+  const vaults = new Map<string, { info: VaultInfo; password: string; contacts: Map<string, Contact>; sync: { url: string; token: string } | null }>();
+  const addVault = (name: string, password: string, contacts: Contact[]) => {
+    const path = `/demo/${name.replace(/[^a-z0-9]+/gi, "_")}.vault`;
+    const info: VaultInfo = { path, vault_id: crypto.randomUUID(), name, custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"], contact_count: contacts.length, has_sync: false };
+    vaults.set(path, { info, password, contacts: new Map(contacts.map((c) => [c.id, c])), sync: null });
+    return info;
+  };
+  addVault("Home Contacts (demo)", DEMO_PASSWORD, demoContacts());
+  addVault("Office Contacts (demo)", DEMO_PASSWORD, demoContacts().slice(2));
+  let open: string | null = null;
+  const cur = () => {
+    if (!open) throw "Vault is locked";
+    return vaults.get(open)!;
+  };
+  const delay = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 60));
+  const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+
+  return {
+    isMock: true,
+    listVaults: async () =>
+      delay([...vaults.values()].map<VaultFile>((v) => ({ path: v.info.path, file_name: v.info.path.split("/").pop()!, label: v.info.name }))),
+    createVault: async (name, password) => {
+      const info = addVault(name, password, []);
+      open = info.path;
+      return delay(info);
+    },
+    openVault: async (path, password) => {
+      const v = vaults.get(path);
+      if (!v) throw "Vault not found";
+      if (v.password !== password) {
+        await delay(null);
+        throw "Wrong password — please try again (demo password is \"demo\")";
+      }
+      open = path;
+      v.info.contact_count = v.contacts.size;
+      return delay(clone(v.info));
+    },
+    touchActivity: async () => {},
+    onBackendLocked: async () => () => {},
+    lockVault: async () => {
+      open = null;
+    },
+    vaultInfo: async () => (open ? clone(cur().info) : null),
+    listContacts: async (query, letter) => {
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const out = [...cur().contacts.values()]
+        .filter((c) => !letter || letter === "All" || summary(c).letter === letter)
+        .filter((c) => terms.every((t) => haystack(c).includes(t)))
+        .sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
+        .map(summary);
+      return delay(out);
+    },
+    getContact: async (id) => {
+      const c = cur().contacts.get(id);
+      if (!c) throw "Contact not found";
+      return delay(clone(c));
+    },
+    saveContact: async (contact) => {
+      const c = clone(contact);
+      if (!c.id) c.id = crypto.randomUUID();
+      c.updated_at = Date.now();
+      const prev = cur().contacts.get(c.id);
+      for (const cr of c.credentials) {
+        const old = prev?.credentials.find((o) => o.id === cr.id);
+        if (!old) continue;
+        if (!cr.password_history?.length && old.password_history?.length) cr.password_history = old.password_history;
+        if (old.password && old.password !== cr.password) {
+          const h = cr.password_history ?? [];
+          if (h[h.length - 1]?.password !== old.password) h.push({ password: old.password, changed_at: c.updated_at });
+          cr.password_history = h.slice(-20);
+        }
+      }
+      cur().contacts.set(c.id, c);
+      cur().info.contact_count = cur().contacts.size;
+      return delay(clone(c));
+    },
+    deleteContact: async (id) => {
+      cur().contacts.delete(id);
+      cur().info.contact_count = cur().contacts.size;
+    },
+    scanNotes: async (id) => delay(mockScan(cur().contacts.get(id)!)),
+    extractCredential: async (id, s) => {
+      const c = cur().contacts.get(id)!;
+      c.credentials.push(newCredential({ label: s.label, url: s.url, username: s.username, password: s.password, source: s.source_field, notes: s.is_pin ? "PIN" : "" }));
+      return delay(clone(c));
+    },
+    generatePassword: async (length, symbols) => {
+      const sets = ["abcdefghijkmnopqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", ...(symbols ? ["!@#$%&*?-_+="] : [])];
+      const all = sets.join("");
+      const rnd = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+      const chars = sets.map((s) => s[rnd(s.length)]);
+      while (chars.length < Math.max(8, length)) chars.push(all[rnd(all.length)]);
+      for (let i = chars.length - 1; i > 0; i--) {
+        const j = rnd(i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+      }
+      return chars.join("");
+    },
+    generatePasswordWith: async (options) => mockGenerate({ ...DEFAULT_PASSWORD_OPTIONS, ...options }),
+    totpCode: (secret) => mockTotp(secret),
+    shareTargets: async () =>
+      delay(
+        [...vaults.values()]
+          .filter((v) => v.info.path !== open)
+          .map((v) => ({ vault_id: v.info.vault_id, path: v.info.path, label: v.info.name, needs_password: true })),
+      ),
+    shareContact: async (id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy) => {
+      const src = cur().contacts.get(id);
+      const target = vaults.get(targetPath);
+      if (!src || !target) throw "Not found";
+      if (target.password !== targetPassword) throw "Wrong password — please try again (demo password is \"demo\")";
+      const links = src.shared_links ?? [];
+      const link = links.find((l) => l.target_vault_id === target.info.vault_id);
+      const prev = link ? target.contacts.get(link.target_record_id) : undefined;
+      const copy: Contact = { ...clone(src), id: prev?.id ?? crypto.randomUUID(), shared_links: [] };
+      if (!includeNotes) Object.assign(copy, { note1: prev?.note1 ?? "", note2: prev?.note2 ?? "", call_log: prev?.call_log ?? [] });
+      if (!includeLogins) copy.credentials = prev?.credentials ?? [];
+      target.contacts.set(copy.id, copy);
+      target.info.contact_count = target.contacts.size;
+      const newLink = {
+        target_vault_id: target.info.vault_id,
+        target_vault_name: target.info.name,
+        target_record_id: copy.id,
+        shared_at: Date.now(),
+        include_notes: includeNotes,
+        include_logins: includeLogins,
+      };
+      const result = { target_vault_name: target.info.name, moved: !keepCopy, source_removed: false };
+      if (!keepCopy) {
+        cur().contacts.delete(id);
+        cur().info.contact_count = cur().contacts.size;
+        return delay({ ...result, source: null, source_removed: true });
+      }
+      src.shared_links = [...links.filter((l) => l !== link), newLink];
+      return delay({ ...result, source: clone(src) });
+    },
+    exportBackup: async () => {
+      throw "Encrypted backups need the desktop app (this is the browser preview).";
+    },
+    quickUnlockStatus: async () => ({ supported: false, enabled: false }),
+    setQuickUnlock: async () => {
+      throw "Quick Unlock needs the desktop app (this is the browser preview).";
+    },
+    quickUnlockVault: async () => {
+      throw "Quick Unlock needs the desktop app (this is the browser preview).";
+    },
+    platformInfo: async () => ({ kind: "desktop", os: "browser", mobile: false }),
+    appVersion: async () => "0.0.0-preview",
+    checkForUpdate: async () => ({
+      available: false,
+      configured: false,
+      current_version: "0.0.0-preview",
+      message: "Auto-updates aren't configured in this dev build.",
+    }),
+    installUpdate: async () => {
+      throw new Error("Auto-updates aren't configured in this dev build.");
+    },
+    openUrl: async (url) => {
+      openUrlInBrowser(url);
+    },
+    copySecret: async (text, secs) => {
+      await navigator.clipboard?.writeText(text);
+      setTimeout(async () => {
+        try {
+          if ((await navigator.clipboard.readText()) === text) await navigator.clipboard.writeText("");
+        } catch {
+          /* browser may refuse clipboard reads */
+        }
+      }, secs * 1000);
+    },
+    importMdb: async () => {
+      throw "Importing .MDB files needs the desktop app (this is the browser preview).";
+    },
+    pickImportSource: async () => null,
+    getSyncConfig: async () => {
+      const s = cur().sync;
+      return s ? { server_url: s.url, has_token: !!s.token } : null;
+    },
+    setSyncConfig: async (url, token) => {
+      cur().sync = { url, token };
+      cur().info.has_sync = true;
+    },
+    syncNow: async () => {
+      if (!cur().sync) throw "Sync is not set up for this vault yet";
+      return delay({ pulled: 0, pushed: 0, merged: 0, conflicts: 0, conflict_copies: 0, rejected: 0, retries: 0, latest_seq: 0 });
+    },
+    joinVault: async () => {
+      throw "Joining a synced vault needs the desktop or iPhone app.";
+    },
+    changePassword: async (oldPw, newPw) => {
+      if (cur().password !== oldPw) throw "Wrong password";
+      cur().password = newPw;
+    },
+  };
+}

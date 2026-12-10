@@ -1,0 +1,206 @@
+// Backend bridge: real Tauri commands when running inside the app,
+// an in-memory mock (synthetic data only) when opened in a plain browser.
+
+import type {
+  Contact,
+  ContactSummary,
+  CredentialSuggestion,
+  ImportOutcome,
+  NoteScan,
+  SyncConfigView,
+  PasswordOptions,
+  PlatformInfo,
+  QuickUnlockStatus,
+  ShareTarget,
+  SyncReport,
+  TransferResult,
+  TotpCode,
+  UpdateStatus,
+  VaultFile,
+  VaultInfo,
+} from "./types";
+import { createMockBackend } from "./mock";
+
+export interface Backend {
+  readonly isMock: boolean;
+  listVaults(): Promise<VaultFile[]>;
+  createVault(name: string, password: string): Promise<VaultInfo>;
+  openVault(path: string, password: string): Promise<VaultInfo>;
+  lockVault(): Promise<void>;
+  /** Heartbeat for the Rust-side auto-lock (call on user activity, throttled). */
+  touchActivity(): Promise<void>;
+  /** Called when the backend locked the vault by itself (idle auto-lock). Returns an unsubscribe function. */
+  onBackendLocked(cb: () => void): Promise<() => void>;
+  vaultInfo(): Promise<VaultInfo | null>;
+  listContacts(query: string, letter: string | null): Promise<ContactSummary[]>;
+  getContact(id: string): Promise<Contact>;
+  saveContact(contact: Contact): Promise<Contact>;
+  deleteContact(id: string): Promise<void>;
+  scanNotes(id: string): Promise<NoteScan>;
+  extractCredential(id: string, suggestion: CredentialSuggestion): Promise<Contact>;
+  generatePassword(length: number, symbols: boolean): Promise<string>;
+  /** Copies text and clears the clipboard after `clearAfterSecs` if unchanged. */
+  copySecret(text: string, clearAfterSecs: number): Promise<void>;
+  /** Open a Login's website in the default browser (http/https only). */
+  openUrl(url: string): Promise<void>;
+  /** Password or passphrase using the "⚙ Options" rules. */
+  generatePasswordWith(options: PasswordOptions): Promise<string>;
+  /** Current RFC 6238 code for a Base32 secret or otpauth:// URI. */
+  totpCode(secret: string): Promise<TotpCode>;
+  /** Other vaults the open contact can be shared into. */
+  shareTargets(): Promise<ShareTarget[]>;
+  /** Share / update the shared copy; returns the updated source contact. */
+  /**
+   * Move (default, `keepCopy = false`) or copy (`keepCopy = true`) a contact
+   * into another vault. A move writes the target first and only then removes
+   * the source (as a sync tombstone).
+   */
+  shareContact(
+    id: string,
+    targetPath: string,
+    targetPassword: string | null,
+    includeNotes: boolean,
+    includeLogins: boolean,
+    keepCopy: boolean,
+  ): Promise<TransferResult>;
+  /** Ask where to save, then write an encrypted backup. Returns the path or null if cancelled. */
+  exportBackup(suggestedName: string): Promise<string | null>;
+  /** Quick Unlock status of a vault file, or of the open vault when `path` is null. */
+  quickUnlockStatus(path: string | null): Promise<QuickUnlockStatus>;
+  setQuickUnlock(enabled: boolean, password: string | null): Promise<void>;
+  quickUnlockVault(path: string): Promise<VaultInfo>;
+  /** Version of the running app. */
+  /** Desktop or mobile build (iPhone/Android hide desktop-only features). */
+  platformInfo(): Promise<PlatformInfo>;
+  appVersion(): Promise<string>;
+  /** Ask GitHub Releases whether a newer version exists (never installs). */
+  checkForUpdate(): Promise<UpdateStatus>;
+  /** Download, install and relaunch into the update. Desktop only. */
+  installUpdate(): Promise<void>;
+  importMdb(sourcePath: string, name: string, password: string): Promise<ImportOutcome>;
+  pickImportSource(): Promise<string | null>;
+  getSyncConfig(): Promise<SyncConfigView | null>;
+  setSyncConfig(serverUrl: string, token: string): Promise<void>;
+  syncNow(): Promise<SyncReport>;
+  joinVault(serverUrl: string, token: string, vaultId: string, password: string, name: string): Promise<VaultInfo>;
+  changePassword(oldPassword: string, newPassword: string): Promise<void>;
+}
+
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+function createTauriBackend(): Backend {
+  // Lazy-load so the browser preview never touches Tauri internals.
+  const core = import("@tauri-apps/api/core");
+  const call = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+    const { invoke } = await core;
+    return invoke<T>(cmd, args);
+  };
+  return {
+    isMock: false,
+    listVaults: () => call("list_vaults"),
+    createVault: (name, password) => call("create_vault", { name, password }),
+    openVault: (path, password) => call("open_vault", { path, password }),
+    lockVault: () => call("lock_vault"),
+    touchActivity: () => call("touch_activity"),
+    onBackendLocked: async (cb) => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen("vault-locked", () => cb());
+    },
+    vaultInfo: () => call("vault_info"),
+    listContacts: (query, letter) => call("list_contacts", { query, letter }),
+    getContact: (id) => call("get_contact", { id }),
+    saveContact: (contact) => call("save_contact", { contact }),
+    deleteContact: (id) => call("delete_contact", { id }),
+    scanNotes: (id) => call("scan_notes", { id }),
+    extractCredential: (id, suggestion) => call("extract_credential", { id, suggestion }),
+    generatePassword: (length, symbols) => call("generate_password", { length, symbols }),
+    copySecret: (text, clearAfterSecs) => call("copy_secret", { text, clearAfterSecs }),
+    openUrl: (url) => call("open_url", { url }),
+    generatePasswordWith: (options) => call("generate_password_with", { options }),
+    totpCode: (secret) => call("totp_code", { secret }),
+    shareTargets: () => call("share_targets"),
+    shareContact: (id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy) =>
+      call("share_contact", { id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy }),
+    exportBackup: async (suggestedName) => {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const dest = await save({
+        title: "Save encrypted backup",
+        defaultPath: suggestedName,
+        filters: [{ name: "rContact vault", extensions: ["vault"] }],
+      });
+      if (!dest) return null;
+      await call("export_vault_backup", { destPath: dest });
+      return dest;
+    },
+    quickUnlockStatus: (path) => call("quick_unlock_status", { path }),
+    setQuickUnlock: (enabled, password) => call("set_quick_unlock", { enabled, password }),
+    quickUnlockVault: (path) => call("quick_unlock_vault", { path }),
+    platformInfo: () => call("platform_info"),
+    appVersion: () => call("app_version"),
+    checkForUpdate: () => call("check_for_update"),
+    installUpdate: () => call("install_update"),
+    importMdb: (sourcePath, name, password) => call("import_mdb", { sourcePath, name, password }),
+    pickImportSource: async () => {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const picked = await open({
+        multiple: false,
+        directory: false,
+        title: "Choose a METZ Phones Pro database",
+        filters: [{ name: "METZ Phones database", extensions: ["mdb", "MDB"] }],
+      });
+      return typeof picked === "string" ? picked : null;
+    },
+    getSyncConfig: () => call("get_sync_config"),
+    setSyncConfig: (serverUrl, token) => call("set_sync_config", { serverUrl, token }),
+    syncNow: () => call("sync_now"),
+    joinVault: (serverUrl, token, vaultId, password, name) =>
+      call("join_vault", { serverUrl, token, vaultId, password, name }),
+    changePassword: (oldPassword, newPassword) => call("change_password", { oldPassword, newPassword }),
+  };
+}
+
+export const backend: Backend = isTauri() ? createTauriBackend() : createMockBackend();
+
+/** Turn whatever the backend threw into a friendly message. */
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return JSON.stringify(e);
+}
+
+/**
+ * Same rules as the Rust `normalize_web_url` (used for the browser preview;
+ * inside Tauri the Rust side validates again).
+ */
+export function normalizeWebUrl(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) throw "No website entered.";
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):(?!\d)/.exec(trimmed); // "host:8080" is a port, not a scheme
+  if (m && !trimmed.slice(m[1].length).startsWith("://")) {
+    const scheme = m[1].toLowerCase();
+    if (scheme !== "http" && scheme !== "https") {
+      throw `Only http:// and https:// websites can be opened (got ${scheme}:).`;
+    }
+  }
+  const candidate = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw "That doesn't look like a valid web address.";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw `Only http:// and https:// websites can be opened (got ${parsed.protocol.replace(":", "")}:).`;
+  }
+  if (!parsed.hostname) throw "That doesn't look like a valid web address.";
+  return parsed.href;
+}
+
+/** Browser-preview fallback for `openUrl`. */
+export function openUrlInBrowser(url: string): void {
+  const normalized = normalizeWebUrl(url);
+  const w = window.open(normalized, "_blank", "noopener,noreferrer");
+  if (w) w.opener = null;
+}

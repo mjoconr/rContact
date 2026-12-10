@@ -1,0 +1,1111 @@
+//! Tauri 2 backend: exposes the encrypted vault to the React UI.
+//!
+//! Only the currently unlocked vault is held in memory (behind a mutex);
+//! locking drops it, which zeroizes the vault key.
+
+mod quick_unlock;
+mod updater;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex as StdMutex;
+use std::time::{Duration, Instant};
+
+#[cfg(desktop)]
+use rcontact_core::crypto::KdfParams;
+use rcontact_core::scanner::{CredentialSuggestion, NoteScan};
+use rcontact_core::search::ContactSummary;
+use rcontact_core::sync::{self, SyncClient, SyncReport};
+use rcontact_core::vault::SyncConfig;
+use std::collections::HashMap;
+
+use rcontact_core::password::PasswordOptions;
+use rcontact_core::totp::{self, TotpCode};
+use rcontact_core::{password, Contact, Vault};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tokio::sync::Mutex;
+use zeroize::Zeroizing;
+
+/// Idle time after which the **Rust side** locks the vault on its own. The UI
+/// locks after 10 minutes without input; this is a backstop one minute later
+/// so a frozen, hidden or compromised web view can't keep the vault open.
+const BACKEND_AUTO_LOCK: Duration = Duration::from_secs(11 * 60);
+/// How often the backend checks for idleness.
+const AUTO_LOCK_TICK: Duration = Duration::from_secs(15);
+/// Minimum length for a *new* master password (create / import / change).
+const MIN_NEW_PASSWORD_CHARS: usize = 8;
+
+struct AppState {
+    vault: Mutex<Option<Vault>>,
+    /// Data keys of *other* vaults unlocked during this session for "Share…",
+    /// keyed by vault id. Zeroized and cleared whenever the main vault locks.
+    share_keys: Mutex<HashMap<String, Zeroizing<Vec<u8>>>>,
+    /// Last user activity (any vault command or a UI heartbeat).
+    last_activity: StdMutex<Instant>,
+    /// The secret most recently put on the clipboard by `copy_secret`, so it
+    /// can be wiped on lock (only if the clipboard still holds it).
+    clipboard_secret: StdMutex<Option<Zeroizing<String>>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            vault: Mutex::new(None),
+            share_keys: Mutex::new(HashMap::new()),
+            last_activity: StdMutex::new(Instant::now()),
+            clipboard_secret: StdMutex::new(None),
+        }
+    }
+}
+
+impl AppState {
+    async fn set_vault(&self, v: Vault) {
+        self.share_keys.lock().await.clear();
+        *self.vault.lock().await = Some(v);
+        self.touch();
+    }
+
+    async fn lock_all(&self) {
+        *self.vault.lock().await = None;
+        self.share_keys.lock().await.clear();
+    }
+
+    /// Record user activity (resets the backend auto-lock timer).
+    fn touch(&self) {
+        if let Ok(mut t) = self.last_activity.lock() {
+            *t = Instant::now();
+        }
+    }
+
+    fn idle_for(&self) -> Duration {
+        self.last_activity
+            .lock()
+            .map(|t| t.elapsed())
+            .unwrap_or(Duration::MAX)
+    }
+
+    fn remember_clipboard_secret(&self, text: &str) {
+        if let Ok(mut c) = self.clipboard_secret.lock() {
+            *c = Some(Zeroizing::new(text.to_string()));
+        }
+    }
+
+    fn take_clipboard_secret(&self) -> Option<Zeroizing<String>> {
+        self.clipboard_secret.lock().ok().and_then(|mut c| c.take())
+    }
+}
+
+/// `true` once the vault has been idle for at least `limit`.
+fn idle_expired(idle: Duration, limit: Duration) -> bool {
+    idle >= limit
+}
+
+/// Clear the clipboard only if it still holds `secret` (never clobber
+/// something the user copied from another app in the meantime).
+fn clear_clipboard_if_unchanged(app: &AppHandle, secret: &str) {
+    if let Ok(current) = app.clipboard().read_text() {
+        let current = Zeroizing::new(current);
+        if current.as_str() == secret {
+            let _ = app.clipboard().write_text(String::new());
+        }
+    }
+}
+
+/// Lock everything and wipe a copied secret still sitting on the clipboard.
+async fn lock_and_wipe(app: &AppHandle, state: &AppState) {
+    state.lock_all().await;
+    if let Some(secret) = state.take_clipboard_secret() {
+        clear_clipboard_if_unchanged(app, &secret);
+    }
+}
+
+/// Background task: lock the vault after [`BACKEND_AUTO_LOCK`] without
+/// activity and tell the UI (`vault-locked` event) so it shows the lock screen.
+fn spawn_auto_lock(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(AUTO_LOCK_TICK).await;
+            let state = app.state::<AppState>();
+            if !idle_expired(state.idle_for(), BACKEND_AUTO_LOCK) {
+                continue;
+            }
+            let was_open = state.vault.lock().await.is_some();
+            if was_open {
+                lock_and_wipe(&app, &state).await;
+                let _ = app.emit("vault-locked", "idle");
+            }
+        }
+    });
+}
+
+fn check_new_password(pw: &str) -> CmdResult<()> {
+    if pw.chars().count() < MIN_NEW_PASSWORD_CHARS {
+        return Err("Please use at least 8 characters.".into());
+    }
+    Ok(())
+}
+
+type CmdResult<T> = Result<T, String>;
+
+fn friendly(e: rcontact_core::Error) -> String {
+    match e {
+        rcontact_core::Error::WrongPassword => "Wrong password — please try again.".into(),
+        other => other.to_string(),
+    }
+}
+
+#[derive(Serialize)]
+struct VaultFile {
+    path: String,
+    file_name: String,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct VaultInfo {
+    path: String,
+    vault_id: String,
+    name: String,
+    custom_labels: Vec<String>,
+    contact_count: usize,
+    has_sync: bool,
+}
+
+#[derive(Serialize)]
+struct SyncConfigView {
+    server_url: String,
+    has_token: bool,
+}
+
+#[cfg(desktop)]
+#[derive(Serialize)]
+struct ImportOutcome {
+    stats: rcontact_import::ImportStats,
+    vault: VaultInfo,
+}
+
+fn info(v: &Vault) -> VaultInfo {
+    VaultInfo {
+        path: v.path().display().to_string(),
+        vault_id: v.vault_id().to_string(),
+        name: v.meta().name.clone(),
+        custom_labels: v.meta().custom_labels.clone(),
+        contact_count: v.contact_count(),
+        has_sync: v.sync_config().ok().flatten().is_some(),
+    }
+}
+
+fn vault_dir(app: &AppHandle) -> CmdResult<PathBuf> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("vaults");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// File name for a new vault: safe characters only, never overwrites.
+fn new_vault_path(dir: &Path, name: &str) -> PathBuf {
+    let mut stem: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    stem = stem.trim_matches('_').to_string();
+    if stem.is_empty() {
+        stem = "vault".into();
+    }
+    let mut p = dir.join(format!("{stem}.vault"));
+    let mut n = 2;
+    while p.exists() {
+        p = dir.join(format!("{stem}-{n}.vault"));
+        n += 1;
+    }
+    p
+}
+
+/// Only allow opening vault files that live in our vault directory.
+fn checked_vault_path(app: &AppHandle, path: &str) -> CmdResult<PathBuf> {
+    let dir = vault_dir(app)?.canonicalize().map_err(|e| e.to_string())?;
+    let p = Path::new(path)
+        .canonicalize()
+        .map_err(|_| "Vault file not found".to_string())?;
+    if p.parent() != Some(dir.as_path()) || p.extension().and_then(|e| e.to_str()) != Some("vault")
+    {
+        return Err("That file is not in the rContact vault folder".into());
+    }
+    Ok(p)
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> CmdResult<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------------ vault commands
+
+#[tauri::command]
+async fn list_vaults(app: AppHandle) -> CmdResult<Vec<VaultFile>> {
+    let dir = vault_dir(&app)?;
+    let mut out: Vec<VaultFile> = std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("vault"))
+        .map(|p| {
+            let file_name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let label = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .replace('_', " ");
+            VaultFile {
+                path: p.display().to_string(),
+                file_name,
+                label,
+            }
+        })
+        .collect();
+    out.sort_by_key(|a| a.label.to_lowercase());
+    Ok(out)
+}
+
+#[tauri::command]
+async fn create_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    password: String,
+) -> CmdResult<VaultInfo> {
+    let password = Zeroizing::new(password);
+    check_new_password(&password)?;
+    let path = new_vault_path(&vault_dir(&app)?, &name);
+    let v = blocking(move || Vault::create(&path, &name, &password))
+        .await?
+        .map_err(friendly)?;
+    let i = info(&v);
+    state.set_vault(v).await;
+    Ok(i)
+}
+
+#[tauri::command]
+async fn open_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    password: String,
+) -> CmdResult<VaultInfo> {
+    let password = Zeroizing::new(password);
+    let p = checked_vault_path(&app, &path)?;
+    state.lock_all().await; // lock whatever was open
+    let v = blocking(move || Vault::open(&p, &password))
+        .await?
+        .map_err(friendly)?;
+    let i = info(&v);
+    state.set_vault(v).await;
+    Ok(i)
+}
+
+#[tauri::command]
+async fn lock_vault(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    lock_and_wipe(&app, &state).await;
+    Ok(())
+}
+
+/// UI heartbeat on keyboard / mouse / touch activity (throttled in the UI) so
+/// the backend auto-lock doesn't fire while someone is reading a contact.
+#[tauri::command]
+fn touch_activity(state: State<'_, AppState>) {
+    state.touch();
+}
+
+#[tauri::command]
+async fn vault_info(state: State<'_, AppState>) -> CmdResult<Option<VaultInfo>> {
+    Ok(state.vault.lock().await.as_ref().map(info))
+}
+
+#[tauri::command]
+async fn change_password(
+    state: State<'_, AppState>,
+    old_password: String,
+    new_password: String,
+) -> CmdResult<()> {
+    let (old, new) = (Zeroizing::new(old_password), Zeroizing::new(new_password));
+    check_new_password(&new)?;
+    let mut g = state.vault.lock().await;
+    let v = g.as_mut().ok_or("Vault is locked")?;
+    v.change_password(&old, &new).map_err(friendly)
+}
+
+// ------------------------------------------------------------------ contacts
+
+macro_rules! with_vault {
+    ($state:expr, $v:ident => $body:expr) => {{
+        $state.touch();
+        let mut guard = $state.vault.lock().await;
+        let $v = guard
+            .as_mut()
+            .ok_or_else(|| "Vault is locked".to_string())?;
+        $body
+    }};
+}
+
+#[tauri::command]
+async fn list_contacts(
+    state: State<'_, AppState>,
+    query: String,
+    letter: Option<String>,
+) -> CmdResult<Vec<ContactSummary>> {
+    with_vault!(state, v => Ok(v.search(&query, letter.as_deref())))
+}
+
+#[tauri::command]
+async fn get_contact(state: State<'_, AppState>, id: String) -> CmdResult<Contact> {
+    with_vault!(state, v => v.get_contact(&id).cloned().ok_or_else(|| "Contact not found".to_string()))
+}
+
+#[tauri::command]
+async fn save_contact(state: State<'_, AppState>, contact: Contact) -> CmdResult<Contact> {
+    with_vault!(state, v => v.upsert_contact(contact).map_err(friendly))
+}
+
+#[tauri::command]
+async fn delete_contact(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_vault!(state, v => v.delete_contact(&id).map_err(friendly))
+}
+
+#[tauri::command]
+async fn scan_notes(state: State<'_, AppState>, id: String) -> CmdResult<NoteScan> {
+    with_vault!(state, v => v.scan_notes(&id).map_err(friendly))
+}
+
+#[tauri::command]
+async fn extract_credential(
+    state: State<'_, AppState>,
+    id: String,
+    suggestion: CredentialSuggestion,
+) -> CmdResult<Contact> {
+    with_vault!(state, v => v.extract_credential(&id, &suggestion).map_err(friendly))
+}
+
+#[tauri::command]
+fn generate_password(length: usize, symbols: bool) -> String {
+    password::generate_password(length, symbols)
+}
+
+/// Password / passphrase with the "⚙ Options" rules.
+#[tauri::command]
+fn generate_password_with(options: PasswordOptions) -> String {
+    password::generate(&options)
+}
+
+/// Current 2FA code for a Base32 secret or `otpauth://` URI.
+#[tauri::command]
+fn totp_code(secret: String) -> CmdResult<TotpCode> {
+    let secret = Zeroizing::new(secret);
+    totp::totp_now(&secret).map_err(|e| match e {
+        rcontact_core::Error::Invalid(m) => m,
+        other => other.to_string(),
+    })
+}
+
+// ------------------------------------------------------------------ sharing
+
+/// Result of moving/copying a contact to another vault.
+#[derive(Serialize)]
+struct TransferView {
+    /// The source contact (with its updated share links) when a copy was kept.
+    source: Option<Contact>,
+    target_vault_name: String,
+    /// `false` = a copy was kept in this vault.
+    moved: bool,
+    source_removed: bool,
+}
+
+#[derive(Serialize)]
+struct ShareTarget {
+    vault_id: String,
+    path: String,
+    label: String,
+    /// True when the target's password is needed (not unlocked this session).
+    needs_password: bool,
+}
+
+/// Other vaults this contact can be shared into.
+#[tauri::command]
+async fn share_targets(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Vec<ShareTarget>> {
+    let current = state
+        .vault
+        .lock()
+        .await
+        .as_ref()
+        .map(|v| v.vault_id().to_string())
+        .ok_or("Vault is locked")?;
+    let keys = state.share_keys.lock().await;
+    let mut out = Vec::new();
+    for f in list_vaults(app).await? {
+        let Ok(id) = Vault::peek_vault_id(&f.path) else {
+            continue;
+        };
+        if id == current {
+            continue;
+        }
+        out.push(ShareTarget {
+            needs_password: !keys.contains_key(&id),
+            vault_id: id,
+            path: f.path,
+            label: f.label,
+        });
+    }
+    Ok(out)
+}
+
+/// Share (or update the shared copy of) contact `id` into another vault. The
+/// copy is re-encrypted under the target vault's own key. Notes and Logins
+/// are only copied when explicitly requested.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn share_contact(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    target_path: String,
+    target_password: Option<String>,
+    include_notes: bool,
+    include_logins: bool,
+    keep_copy: bool,
+) -> CmdResult<TransferView> {
+    let p = checked_vault_path(&app, &target_path)?;
+    let target_id = Vault::peek_vault_id(&p).map_err(friendly)?;
+    let target_password = target_password.map(Zeroizing::new);
+    let cached = state.share_keys.lock().await.get(&target_id).cloned();
+    let mut target = blocking(move || -> CmdResult<Vault> {
+        match (target_password.as_ref().filter(|p| !p.is_empty()), cached) {
+            (Some(pw), _) => Vault::open(&p, pw).map_err(friendly),
+            (None, Some(key)) => Vault::open_with_key(&p, &key).map_err(friendly),
+            (None, None) => Err("Please enter the other vault's master password.".into()),
+        }
+    })
+    .await??;
+    state
+        .share_keys
+        .lock()
+        .await
+        .insert(target_id, target.export_data_key());
+    with_vault!(state, v => {
+        let out = v
+            .transfer_contact_to(&id, &mut target, include_notes, include_logins, keep_copy)
+            .map_err(friendly)?;
+        Ok(TransferView {
+            source: out.source,
+            target_vault_name: out.target_vault_name,
+            moved: !keep_copy,
+            source_removed: out.source_removed,
+        })
+    })
+}
+
+// ------------------------------------------------------------------ backup
+
+/// Save a consistent, still-encrypted copy of the open vault to `dest_path`
+/// (chosen by the user in a save dialog).
+#[cfg(desktop)]
+#[tauri::command]
+async fn export_vault_backup(state: State<'_, AppState>, dest_path: String) -> CmdResult<()> {
+    let dest = PathBuf::from(dest_path.trim());
+    if dest.as_os_str().is_empty() {
+        return Err("Please choose where to save the backup.".into());
+    }
+    with_vault!(state, v => v.backup_to(&dest).map_err(|e| match e {
+        rcontact_core::Error::AlreadyExists(_) => "A file with that name already exists — choose another name.".to_string(),
+        other => friendly(other),
+    }))
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+async fn export_vault_backup(state: State<'_, AppState>, dest_path: String) -> CmdResult<()> {
+    let _ = (state, dest_path);
+    Err("Exporting an encrypted backup is desktop-only in this version.".into())
+}
+
+// ------------------------------------------------------------------ quick unlock
+
+#[derive(Serialize)]
+struct QuickUnlockStatus {
+    /// This build/platform can use Quick Unlock.
+    supported: bool,
+    /// Turned on for this vault.
+    enabled: bool,
+}
+
+fn app_data(app: &AppHandle) -> CmdResult<PathBuf> {
+    // vault_dir() creates <app data>/vaults; the marker lives beside it.
+    Ok(vault_dir(app)?
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default())
+}
+
+/// Quick Unlock status for a vault file (lock screen) or the open vault (path = None).
+#[tauri::command]
+async fn quick_unlock_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: Option<String>,
+) -> CmdResult<QuickUnlockStatus> {
+    let id = match path {
+        Some(p) => Vault::peek_vault_id(checked_vault_path(&app, &p)?).map_err(friendly)?,
+        None => state
+            .vault
+            .lock()
+            .await
+            .as_ref()
+            .map(|v| v.vault_id().to_string())
+            .ok_or("Vault is locked")?,
+    };
+    Ok(QuickUnlockStatus {
+        supported: quick_unlock::supported(),
+        enabled: quick_unlock::enabled_ids(&app_data(&app)?).contains(&id),
+    })
+}
+
+/// Turn Quick Unlock on (requires the master password) or off (deletes the
+/// stored key immediately).
+#[tauri::command]
+async fn set_quick_unlock(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+    password: Option<String>,
+) -> CmdResult<()> {
+    let password = Zeroizing::new(password.unwrap_or_default());
+    let dir = app_data(&app)?;
+    with_vault!(state, v => {
+        let id = v.vault_id().to_string();
+        if enabled {
+            // Re-check the master password before storing anything.
+            v.key_bundle().unlock(&password).map_err(friendly)?;
+            quick_unlock::store(&id, &v.export_data_key())?;
+            quick_unlock::set_marker(&dir, &id, true)
+        } else {
+            quick_unlock::set_marker(&dir, &id, false)?;
+            quick_unlock::delete(&id)
+        }
+    })
+}
+
+/// Unlock a vault with the key from the OS credential store.
+#[tauri::command]
+async fn quick_unlock_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<VaultInfo> {
+    let p = checked_vault_path(&app, &path)?;
+    let id = Vault::peek_vault_id(&p).map_err(friendly)?;
+    if !quick_unlock::enabled_ids(&app_data(&app)?).contains(&id) {
+        return Err("Quick Unlock is not turned on for this vault.".into());
+    }
+    state.lock_all().await;
+    let v = blocking(move || -> CmdResult<Vault> {
+        let key = quick_unlock::load(&id)?;
+        Vault::open_with_key(&p, &key).map_err(|e| match e {
+            rcontact_core::Error::WrongPassword => {
+                "The saved Quick Unlock key no longer matches — please use your master password."
+                    .to_string()
+            }
+            other => friendly(other),
+        })
+    })
+    .await??;
+    let i = info(&v);
+    state.set_vault(v).await;
+    Ok(i)
+}
+
+/// Copy to the clipboard, then clear it after `clear_after_secs` if it still
+/// holds the same text (so we never wipe something the user copied since).
+///
+/// The delay is capped at [`MAX_CLIPBOARD_SECS`]; `0` means "use the cap".
+/// Locking the vault also wipes the copied secret if it is still there.
+#[tauri::command]
+async fn copy_secret(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+    clear_after_secs: u64,
+) -> CmdResult<()> {
+    let text = Zeroizing::new(text);
+    app.clipboard()
+        .write_text(text.to_string())
+        .map_err(|e| e.to_string())?;
+    state.touch();
+    state.remember_clipboard_secret(&text);
+    let secs = clipboard_clear_secs(clear_after_secs);
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        clear_clipboard_if_unchanged(&app2, &text);
+    });
+    Ok(())
+}
+
+/// Longest a copied secret may stay on the clipboard.
+const MAX_CLIPBOARD_SECS: u64 = 120;
+
+fn clipboard_clear_secs(requested: u64) -> u64 {
+    if requested == 0 {
+        MAX_CLIPBOARD_SECS
+    } else {
+        requested.min(MAX_CLIPBOARD_SECS)
+    }
+}
+
+// ------------------------------------------------------------------ import
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn import_mdb(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source_path: String,
+    name: String,
+    password: String,
+) -> CmdResult<ImportOutcome> {
+    let password = Zeroizing::new(password);
+    check_new_password(&password)?;
+    let dir = vault_dir(&app)?;
+    let out = blocking(
+        move || -> Result<(Vault, rcontact_import::ImportStats), String> {
+            let src = PathBuf::from(&source_path);
+            let raw = if src.is_dir() {
+                rcontact_import::read_csv_dir(&src)
+            } else {
+                rcontact_import::read_mdb(&src)
+            }
+            .map_err(|e| e.to_string())?;
+            let source_name = src
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("METZ")
+                .to_string();
+            let result =
+                rcontact_import::convert(&raw, &source_name, false).map_err(|e| e.to_string())?;
+            drop(raw);
+            let path = new_vault_path(&dir, &name);
+            let mut v = Vault::create_with_kdf(&path, &name, &password, KdfParams::recommended())
+                .map_err(friendly)?;
+            let stats = rcontact_import::import_into_vault(&mut v, result, Some(&name))
+                .map_err(|e| e.to_string())?;
+            Ok((v, stats))
+        },
+    )
+    .await??;
+    let (v, stats) = out;
+    let vault = info(&v);
+    state.set_vault(v).await;
+    Ok(ImportOutcome { stats, vault })
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+async fn import_mdb(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source_path: String,
+    name: String,
+    password: String,
+) -> CmdResult<()> {
+    let _ = (app, state, source_path, name, password);
+    Err("Importing .MDB files is desktop-only. Import on the Windows/Mac app, then use Add Synced Vault on your iPhone.".into())
+}
+
+// ------------------------------------------------------------------ sync
+
+#[tauri::command]
+async fn get_sync_config(state: State<'_, AppState>) -> CmdResult<Option<SyncConfigView>> {
+    with_vault!(state, v => Ok(v
+        .sync_config()
+        .map_err(friendly)?
+        .map(|c| SyncConfigView { server_url: c.server_url.clone(), has_token: !c.token.is_empty() })))
+}
+
+#[tauri::command]
+async fn set_sync_config(
+    state: State<'_, AppState>,
+    server_url: String,
+    token: String,
+) -> CmdResult<()> {
+    with_vault!(state, v => {
+        let token = if token.trim().is_empty() {
+            v.sync_config().map_err(friendly)?.map(|c| c.token.clone()).unwrap_or_default()
+        } else {
+            token.trim().to_string()
+        };
+        if token.is_empty() {
+            return Err("Please enter the sync token.".into());
+        }
+        let cfg = SyncConfig { server_url: server_url.trim().trim_end_matches('/').to_string(), token };
+        SyncClient::from_config(&cfg).map_err(friendly)?; // validates the URL
+        v.set_sync_config(&cfg).map_err(friendly)
+    })
+}
+
+#[tauri::command]
+async fn sync_now(state: State<'_, AppState>) -> CmdResult<SyncReport> {
+    let mut guard = state.vault.lock().await;
+    let v = guard.as_mut().ok_or("Vault is locked")?;
+    let cfg = v
+        .sync_config()
+        .map_err(friendly)?
+        .ok_or("Sync is not set up for this vault yet")?;
+    let client = SyncClient::from_config(&cfg).map_err(friendly)?;
+    sync::sync_vault(v, &client).await.map_err(friendly)
+}
+
+#[tauri::command]
+async fn join_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_url: String,
+    token: String,
+    vault_id: String,
+    password: String,
+    name: String,
+) -> CmdResult<VaultInfo> {
+    let password = Zeroizing::new(password);
+    let vault_id = vault_id.trim().to_string();
+    if !sync::valid_vault_id(&vault_id) {
+        return Err(
+            "That vault ID doesn't look right — copy it again from Settings on the other device."
+                .into(),
+        );
+    }
+    let cfg = SyncConfig {
+        server_url: server_url.trim().trim_end_matches('/').to_string(),
+        token: token.trim().to_string(),
+    };
+    let path = new_vault_path(&vault_dir(&app)?, &name);
+    state.lock_all().await;
+    match sync::join_vault(&path, &vault_id, &password, &cfg).await {
+        Ok((v, _report)) => {
+            let i = info(&v);
+            state.set_vault(v).await;
+            Ok(i)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&path); // don't leave a half-made vault behind
+            Err(friendly(e))
+        }
+    }
+}
+
+/// Which kind of build this is, so the UI can hide desktop-only features
+/// (importing .MDB files, saving backups with a file dialog, auto-update).
+#[derive(Serialize)]
+struct PlatformInfo {
+    /// `"desktop"` or `"mobile"`.
+    kind: &'static str,
+    /// `"macos"`, `"windows"`, `"linux"`, `"ios"`, `"android"`.
+    os: &'static str,
+    mobile: bool,
+}
+
+#[tauri::command]
+fn platform_info() -> PlatformInfo {
+    PlatformInfo {
+        kind: if cfg!(mobile) { "mobile" } else { "desktop" },
+        os: std::env::consts::OS,
+        mobile: cfg!(mobile),
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init());
+    // Auto-update + relaunch exist on desktop only (iOS uses TestFlight/App Store).
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+    // Face ID / Touch ID prompts on iPhone (native Swift plugin, built by Xcode).
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_biometric::init());
+    builder
+        .manage(AppState::default())
+        .setup(|app| {
+            spawn_auto_lock(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_vaults,
+            create_vault,
+            open_vault,
+            lock_vault,
+            touch_activity,
+            vault_info,
+            change_password,
+            list_contacts,
+            get_contact,
+            save_contact,
+            delete_contact,
+            scan_notes,
+            extract_credential,
+            generate_password,
+            generate_password_with,
+            totp_code,
+            share_targets,
+            share_contact,
+            export_vault_backup,
+            quick_unlock_status,
+            set_quick_unlock,
+            quick_unlock_vault,
+            copy_secret,
+            open_url,
+            platform_info,
+            updater::app_version,
+            updater::check_for_update,
+            updater::install_update,
+            import_mdb,
+            get_sync_config,
+            set_sync_config,
+            sync_now,
+            join_vault,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running rContact");
+}
+
+/// Normalise and validate a web address typed into a Login's Website field.
+///
+/// * trims whitespace; empty → error
+/// * adds `https://` when there is no scheme (`www.example.com/home.htm`)
+/// * only `http` and `https` are allowed — `file:`, `javascript:`, `mailto:`…
+///   are rejected so a stored "website" can never launch something else.
+pub fn normalize_web_url(input: &str) -> Result<String, String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("No website entered.".into());
+    }
+    // `scheme:` without `//` (e.g. "javascript:alert(1)", "mailto:a@b")
+    if let Some(colon) = trimmed.find(':') {
+        let scheme = &trimmed[..colon];
+        let looks_like_scheme = !scheme.is_empty()
+            && scheme
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        // `host:port` (e.g. "example.com:8080/x") is not a scheme.
+        let is_port = trimmed[colon + 1..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit());
+        if looks_like_scheme && !is_port && !trimmed[colon..].starts_with("://") {
+            let s = scheme.to_ascii_lowercase();
+            if s != "http" && s != "https" {
+                return Err(format!(
+                    "Only http:// and https:// websites can be opened (got {s}:)."
+                ));
+            }
+        }
+    }
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = url::Url::parse(&candidate)
+        .map_err(|_| "That doesn't look like a valid web address.".to_string())?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => {
+            return Err(format!(
+                "Only http:// and https:// websites can be opened (got {other}:)."
+            ))
+        }
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err("That doesn't look like a valid web address.".to_string());
+    }
+    // Hand the OS the parser's canonical serialisation (lower-cased scheme and
+    // host, percent-encoded, control characters stripped), never the raw text.
+    Ok(parsed.into())
+}
+
+/// Open a Login's website in the system browser (macOS, Windows, Linux, iOS).
+#[tauri::command]
+async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    let normalized = normalize_web_url(&url)?;
+    tauri_plugin_opener::OpenerExt::opener(&app)
+        .open_url(&normalized, None::<&str>)
+        .map_err(|e| format!("Could not open the website: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vault_file_names_are_safe_and_unique() {
+        let dir = std::env::temp_dir().join(format!("rcontact-app-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = new_vault_path(&dir, "Home Contacts/../x");
+        assert_eq!(p.parent().unwrap(), dir);
+        assert!(p
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("Home_Contacts"));
+        std::fs::write(&p, b"x").unwrap();
+        let p2 = new_vault_path(&dir, "Home Contacts/../x");
+        assert_ne!(p, p2);
+        assert_eq!(
+            new_vault_path(&dir, "???").file_name().unwrap(),
+            "vault.vault"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::normalize_web_url;
+
+    #[test]
+    fn adds_https_when_missing() {
+        assert_eq!(
+            normalize_web_url("www.example.com/home.htm").unwrap(),
+            "https://www.example.com/home.htm"
+        );
+        assert_eq!(
+            normalize_web_url("  www.example.com  ").unwrap(),
+            "https://www.example.com/"
+        );
+        assert_eq!(
+            normalize_web_url("example.com:8443/login").unwrap(),
+            "https://example.com:8443/login"
+        );
+    }
+
+    #[test]
+    fn keeps_http_and_https() {
+        assert_eq!(
+            normalize_web_url("http://example.com").unwrap(),
+            "http://example.com/"
+        );
+        assert_eq!(
+            normalize_web_url("https://example.com/a?b=c").unwrap(),
+            "https://example.com/a?b=c"
+        );
+        assert_eq!(
+            normalize_web_url("HTTPS://Example.COM").unwrap(),
+            "https://example.com/"
+        );
+        // Control characters / spaces never reach the OS opener raw.
+        let n = normalize_web_url("https://example.com/a b\tc").unwrap();
+        assert!(!n.contains(' ') && !n.contains('\t'), "{n}");
+    }
+
+    #[test]
+    fn rejects_other_schemes_and_empty() {
+        for bad in [
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "file:///etc/passwd",
+            "mailto:a@b.c",
+            "ftp://example.com",
+            "data:text/html,hi",
+            "vbscript:msgbox(1)",
+            "smb://server/share",
+            "ms-settings:privacy",
+            "shell:startup",
+            "file://C:/Windows/System32/calc.exe",
+            "https://",
+            "",
+            "   ",
+        ] {
+            assert!(
+                normalize_web_url(bad).is_err(),
+                "{bad:?} should be rejected"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn backend_auto_lock_threshold() {
+        assert!(!idle_expired(Duration::from_secs(60), BACKEND_AUTO_LOCK));
+        assert!(!idle_expired(
+            Duration::from_secs(10 * 60),
+            BACKEND_AUTO_LOCK
+        ));
+        assert!(idle_expired(BACKEND_AUTO_LOCK, BACKEND_AUTO_LOCK));
+        assert!(idle_expired(Duration::MAX, BACKEND_AUTO_LOCK));
+        // The backstop must never fire before the UI's 10-minute lock.
+        assert!(BACKEND_AUTO_LOCK > Duration::from_secs(10 * 60));
+    }
+
+    #[test]
+    fn activity_resets_idle_timer() {
+        let s = AppState::default();
+        if let Ok(mut t) = s.last_activity.lock() {
+            *t = Instant::now()
+                .checked_sub(Duration::from_secs(3600))
+                .unwrap_or_else(Instant::now);
+        }
+        if s.idle_for() < BACKEND_AUTO_LOCK {
+            return; // machine booted < 1 h ago: can't back-date an Instant
+        }
+        s.touch();
+        assert!(!idle_expired(s.idle_for(), BACKEND_AUTO_LOCK));
+    }
+
+    #[test]
+    fn clipboard_secret_is_remembered_once() {
+        let s = AppState::default();
+        s.remember_clipboard_secret("hunter2");
+        assert_eq!(
+            s.take_clipboard_secret().as_deref().map(String::as_str),
+            Some("hunter2")
+        );
+        assert!(s.take_clipboard_secret().is_none());
+    }
+
+    #[test]
+    fn clipboard_delay_is_capped() {
+        assert_eq!(clipboard_clear_secs(30), 30);
+        assert_eq!(clipboard_clear_secs(0), MAX_CLIPBOARD_SECS);
+        assert_eq!(clipboard_clear_secs(u64::MAX), MAX_CLIPBOARD_SECS);
+    }
+
+    #[test]
+    fn new_passwords_need_eight_chars() {
+        assert!(check_new_password("short").is_err());
+        assert!(check_new_password("1234567").is_err());
+        assert!(check_new_password("12345678").is_ok());
+    }
+}

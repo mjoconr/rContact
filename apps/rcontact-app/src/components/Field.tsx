@@ -1,0 +1,120 @@
+import type { Address, LabeledValue } from "../types";
+import { emptyAddress } from "../types";
+
+export function Field(props: {
+  label: string;
+  value: string;
+  onChange?: (v: string) => void;
+  multiline?: boolean;
+  placeholder?: string;
+  type?: string;
+  wide?: boolean;
+  autoComplete?: string;
+}) {
+  const ro = !props.onChange;
+  return (
+    <label className={`field ${props.wide ? "wide" : ""}`}>
+      <span className="field-label">{props.label}</span>
+      {props.multiline ? (
+        <textarea
+          value={props.value}
+          readOnly={ro}
+          placeholder={props.placeholder}
+          rows={6}
+          onChange={(e) => props.onChange?.(e.target.value)}
+        />
+      ) : (
+        <input
+          value={props.value}
+          readOnly={ro}
+          type={props.type ?? "text"}
+          placeholder={props.placeholder}
+          autoComplete={props.autoComplete ?? "off"}
+          spellCheck={false}
+          onChange={(e) => props.onChange?.(e.target.value)}
+        />
+      )}
+    </label>
+  );
+}
+
+export function LabeledList(props: {
+  title: string;
+  items: LabeledValue[];
+  labels: string[];
+  onChange: (items: LabeledValue[]) => void;
+  placeholder?: string;
+  /** Show an "ext" column (phone numbers). */
+  showExt?: boolean;
+}) {
+  const set = (i: number, patch: Partial<LabeledValue>) =>
+    props.onChange(props.items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
+  return (
+    <div className="list-editor">
+      <div className="list-editor-head">
+        <h3>{props.title}</h3>
+        <button onClick={() => props.onChange([...props.items, { label: props.labels[0] ?? "", value: "" }])}>+ Add</button>
+      </div>
+      {props.items.length === 0 && <p className="muted">None yet.</p>}
+      {props.items.map((it, i) => (
+        <div className="list-row" key={i}>
+          <input
+            className="list-label"
+            list={`labels-${props.title}`}
+            value={it.label}
+            onChange={(e) => set(i, { label: e.target.value })}
+          />
+          <input
+            className="list-value"
+            value={it.value}
+            placeholder={props.placeholder}
+            onChange={(e) => set(i, { value: e.target.value })}
+          />
+          {props.showExt && (
+            <input
+              className="list-ext"
+              value={it.ext ?? ""}
+              placeholder="ext"
+              aria-label="Extension"
+              onChange={(e) => set(i, { ext: e.target.value })}
+            />
+          )}
+          <button className="icon-btn danger" aria-label="Remove" onClick={() => props.onChange(props.items.filter((_, j) => j !== i))}>
+            ✕
+          </button>
+        </div>
+      ))}
+      <datalist id={`labels-${props.title}`}>
+        {props.labels.map((l) => (
+          <option key={l} value={l} />
+        ))}
+      </datalist>
+    </div>
+  );
+}
+
+export function AddressEditor(props: { address: Address; onChange: (a: Address) => void; onRemove?: () => void }) {
+  const a = props.address;
+  const set = (patch: Partial<Address>) => props.onChange({ ...a, ...patch });
+  return (
+    <div className="address-editor">
+      <div className="list-editor-head">
+        <input className="list-label strong" value={a.label} onChange={(e) => set({ label: e.target.value })} />
+        {props.onRemove && (
+          <button className="icon-btn danger" aria-label="Remove address" onClick={props.onRemove}>
+            ✕
+          </button>
+        )}
+      </div>
+      <div className="grid2">
+        <Field label="Street" value={a.street} onChange={(v) => set({ street: v })} multiline={false} wide />
+        <Field label="City / Suburb" value={a.city} onChange={(v) => set({ city: v })} />
+        <Field label="State" value={a.state} onChange={(v) => set({ state: v })} />
+        <Field label="Postcode" value={a.zip} onChange={(v) => set({ zip: v })} />
+        <Field label="Country" value={a.country} onChange={(v) => set({ country: v })} />
+      </div>
+    </div>
+  );
+}
+
+export { emptyAddress };

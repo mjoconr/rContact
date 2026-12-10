@@ -1,0 +1,589 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { backend, errorText } from "./api";
+import { AlphabetBar, ContactTable, MobileList } from "./components/ContactList";
+import { ContactDetail, type Tab } from "./components/ContactDetail";
+import {
+  EmergencySheet,
+  ImportDialog,
+  ImportResultDialog,
+  NewVaultDialog,
+  SettingsDialog,
+  MoveDialog,
+} from "./components/Dialogs";
+import { LockScreen } from "./components/LockScreen";
+import { useIdleTimer, useIsMobile } from "./hooks";
+import type {
+  Contact,
+  ContactSummary,
+  CredentialSuggestion,
+  ImportStats,
+  NoteScan,
+  UpdateStatus,
+  VaultFile,
+  VaultInfo,
+} from "./types";
+import { newContact } from "./types";
+
+const AUTO_LOCK_MINUTES = 10;
+
+export default function App() {
+  const [vault, setVault] = useState<VaultInfo | null>(null);
+  const [preselect, setPreselect] = useState<string | null>(null);
+  const [importStats, setImportStats] = useState<ImportStats | null>(null);
+  const [ready, setReady] = useState(false);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [updateError, setUpdateError] = useState("");
+
+  // One quiet update check shortly after startup. Offline / not configured /
+  // any error: stay silent — updates are never worth interrupting anyone for.
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      backend
+        .checkForUpdate()
+        .then((s) => s.available && setUpdate(s))
+        .catch(() => {});
+    }, 3000);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const installUpdate = async () => {
+    setInstalling(true);
+    setUpdateError("");
+    try {
+      await backend.installUpdate(); // relaunches the app on success
+    } catch (e) {
+      setUpdateError(errorText(e));
+      setInstalling(false);
+    }
+  };
+
+  useEffect(() => {
+    backend
+      .vaultInfo()
+      .then(setVault)
+      .catch(() => setVault(null))
+      .finally(() => setReady(true));
+  }, []);
+
+  // The Rust side auto-locks on its own after idling; follow it to the lock screen.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let alive = true;
+    backend
+      .onBackendLocked(() => setVault(null))
+      .then((u) => (alive ? (unlisten = u) : u()))
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, []);
+
+  const unlocked = (v: VaultInfo, stats?: ImportStats) => {
+    setVault(v);
+    setImportStats(stats ?? null);
+  };
+
+  if (!ready) return null;
+  if (!vault) return <LockScreen preselect={preselect} onUnlocked={unlocked} />;
+  return (
+    <>
+      <MainWindow
+        key={vault.path}
+        vault={vault}
+        setVault={setVault}
+        onLock={async (switchTo) => {
+          await backend.lockVault();
+          setPreselect(switchTo ?? vault.path);
+          setVault(null);
+        }}
+        onOpened={unlocked}
+        update={update}
+        installing={installing}
+        updateError={updateError}
+        onInstallUpdate={installUpdate}
+        onDismissUpdate={() => setUpdate(null)}
+      />
+      {importStats && <ImportResultDialog stats={importStats} onClose={() => setImportStats(null)} />}
+    </>
+  );
+}
+
+function MainWindow(props: {
+  vault: VaultInfo;
+  setVault: (v: VaultInfo) => void;
+  onLock: (switchTo?: string) => void;
+  onOpened: (v: VaultInfo, stats?: ImportStats) => void;
+  update: UpdateStatus | null;
+  installing: boolean;
+  updateError: string;
+  onInstallUpdate: () => void;
+  onDismissUpdate: () => void;
+}) {
+  const { vault } = props;
+  const mobile = useIsMobile();
+  const [vaultFiles, setVaultFiles] = useState<VaultFile[]>([]);
+  const [query, setQuery] = useState("");
+  const [letter, setLetter] = useState("All");
+  const [list, setList] = useState<ContactSummary[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Contact | null>(null);
+  const [draft, setDraft] = useState<Contact | null>(null);
+  const [scan, setScan] = useState<NoteScan | null>(null);
+  const [tab, setTab] = useState<Tab>("Record");
+  const [isNew, setIsNew] = useState(false);
+  const [mobileView, setMobileView] = useState<"list" | "detail">("list");
+  const [toast, setToast] = useState("");
+  const [syncState, setSyncState] = useState<{ busy: boolean; text: string }>({ busy: false, text: vault.has_sync ? "Not synced yet" : "Sync off" });
+  const [lastSynced, setLastSynced] = useState<number | null>(null);
+  const [syncOffline, setSyncOffline] = useState(false);
+  const [, setNowTick] = useState(0);
+  const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | null>(null);
+  const toastTimer = useRef<number>(0);
+
+  useIdleTimer(AUTO_LOCK_MINUTES, () => props.onLock());
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), 4000);
+  }, []);
+
+  const dirty = useMemo(() => JSON.stringify(saved) !== JSON.stringify(draft) && draft !== null, [saved, draft]);
+
+  const refreshList = useCallback(async () => {
+    try {
+      setList(await backend.listContacts(query, letter === "All" ? null : letter));
+    } catch (e) {
+      notify(errorText(e));
+    }
+  }, [query, letter, notify]);
+
+  useEffect(() => {
+    const t = window.setTimeout(refreshList, 120);
+    return () => window.clearTimeout(t);
+  }, [refreshList]);
+
+  useEffect(() => {
+    backend.listVaults().then(setVaultFiles).catch(() => {});
+  }, [vault.path]);
+
+  const confirmDiscard = () => !dirty || window.confirm("You have unsaved changes. Discard them?");
+
+  const load = async (id: string) => {
+    const [c, s] = await Promise.all([backend.getContact(id), backend.scanNotes(id)]);
+    setSaved(c);
+    setDraft(c);
+    setScan(s);
+    setIsNew(false);
+  };
+
+  const select = async (id: string) => {
+    if (id === selectedId && !isNew) {
+      if (mobile) setMobileView("detail");
+      return;
+    }
+    if (!confirmDiscard()) return;
+    try {
+      setSelectedId(id);
+      await load(id);
+      if (mobile) setMobileView("detail");
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+
+  // Auto-select the first contact on desktop.
+  useEffect(() => {
+    if (!mobile && !selectedId && !isNew && list.length > 0) select(list[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, mobile]);
+
+  const onNew = () => {
+    if (!confirmDiscard()) return;
+    const c = newContact();
+    setSelectedId(null);
+    setSaved(c);
+    setDraft(c);
+    setScan(null);
+    setIsNew(true);
+    setTab("Record");
+    if (mobile) setMobileView("detail");
+  };
+
+  const onSave = async () => {
+    if (!draft) return;
+    try {
+      const c = await backend.saveContact(draft);
+      setSelectedId(c.id);
+      setSaved(c);
+      setDraft(c);
+      setIsNew(false);
+      setScan(await backend.scanNotes(c.id));
+      await refreshList();
+      props.setVault({ ...vault, contact_count: isNew ? vault.contact_count + 1 : vault.contact_count });
+      notify("Saved");
+      scheduleSync();
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+
+  const onDelete = async () => {
+    if (!saved || isNew) return;
+    const name = [saved.first_name, saved.last_name].filter(Boolean).join(" ") || saved.company || "this contact";
+    if (!window.confirm(`Delete ${name}? This cannot be undone.`)) return;
+    try {
+      await backend.deleteContact(saved.id);
+      setSelectedId(null);
+      setSaved(null);
+      setDraft(null);
+      setScan(null);
+      setMobileView("list");
+      await refreshList();
+      props.setVault({ ...vault, contact_count: Math.max(0, vault.contact_count - 1) });
+      notify("Deleted");
+      scheduleSync();
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+
+  const onCancel = () => {
+    if (isNew) {
+      setDraft(null);
+      setSaved(null);
+      setIsNew(false);
+      setMobileView("list");
+    } else {
+      setDraft(saved);
+    }
+  };
+
+  const onExtract = async (s: CredentialSuggestion) => {
+    if (!saved) return;
+    try {
+      const c = await backend.extractCredential(saved.id, s);
+      setSaved(c);
+      setDraft(c);
+      setScan(await backend.scanNotes(c.id));
+      await refreshList();
+      notify(`Saved "${s.label}" as a secure login. The original note was left unchanged.`);
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+
+  // ---------------------------------------------------------------- sync
+  // Manual "⟳ Sync" shows errors; background syncs (after unlock, after a
+  // save/delete, every 5 minutes) are silent and only update the status text.
+  const syncing = useRef(false);
+  const runSync = async (quiet: boolean) => {
+    if (syncing.current) return;
+    if (quiet && !vault.has_sync) return;
+    if (!quiet) {
+      const cfg = await backend.getSyncConfig().catch(() => null);
+      if (!cfg) {
+        setDialog("settings");
+        return;
+      }
+    }
+    syncing.current = true;
+    setSyncState({ busy: true, text: "Syncing…" });
+    try {
+      const r = await backend.syncNow();
+      setLastSynced(Date.now());
+      setSyncOffline(false);
+      setSyncState({ busy: false, text: "" });
+      if (r.conflict_copies > 0) notify(`${r.conflict_copies} contact(s) were changed on two devices — a copy of each was kept.`);
+      else if (!quiet && r.pulled > 0) notify(`Sync: ${r.pulled} change(s) received, ${r.pushed} sent.`);
+      if (r.pulled > 0 || !quiet) {
+        await refreshList();
+        if (selectedIdRef.current && !dirtyRef.current) await load(selectedIdRef.current).catch(() => {});
+      }
+    } catch (e) {
+      setSyncOffline(true);
+      setSyncState({ busy: false, text: quiet ? "Offline — will retry" : "Sync failed" });
+      if (!quiet) notify(errorText(e));
+    } finally {
+      syncing.current = false;
+    }
+  };
+  const onSync = () => runSync(false);
+  const syncRef = useRef(runSync);
+  syncRef.current = runSync;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const debounce = useRef<number>(0);
+  const scheduleSync = useCallback(() => {
+    window.clearTimeout(debounce.current);
+    debounce.current = window.setTimeout(() => syncRef.current(true), 3000);
+  }, []);
+
+  useEffect(() => {
+    if (!vault.has_sync) return;
+    const first = window.setTimeout(() => syncRef.current(true), 1500);
+    const every = window.setInterval(() => syncRef.current(true), 5 * 60 * 1000);
+    const tick = window.setInterval(() => setNowTick((n) => n + 1), 30 * 1000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(every);
+      window.clearInterval(tick);
+      window.clearTimeout(debounce.current);
+    };
+  }, [vault.has_sync, vault.path]);
+
+  const syncText = (() => {
+    if (syncState.busy) return "Syncing…";
+    if (!vault.has_sync) return "Sync off";
+    if (syncOffline) return syncState.text || "Offline — will retry";
+    if (lastSynced) {
+      const mins = Math.floor((Date.now() - lastSynced) / 60000);
+      return mins < 1 ? "Synced just now" : mins < 60 ? `Synced ${mins}m ago` : `Synced ${Math.floor(mins / 60)}h ago`;
+    }
+    return syncState.text || "Not synced yet";
+  })();
+
+  const switchVault = (path: string) => {
+    if (path === vault.path || !confirmDiscard()) return;
+    props.onLock(path);
+  };
+
+  const updateBanner = props.update && (
+    <div className="update-banner" role="status">
+      <span>
+        rContact v{props.update.version} is available
+        {props.update.notes ? " — see the release notes on GitHub." : "."}
+        {props.updateError && <strong className="error"> {props.updateError}</strong>}
+      </span>
+      <span className="update-actions">
+        <button className="primary" onClick={props.onInstallUpdate} disabled={props.installing}>
+          {props.installing ? "Updating…" : "Update & Restart"}
+        </button>
+        <button onClick={props.onDismissUpdate} disabled={props.installing}>
+          Dismiss
+        </button>
+      </span>
+    </div>
+  );
+
+  const topBar = (
+    <>
+    {updateBanner}
+    <header className="topbar">
+      <div className="tb-group">
+        <span className="app-mark" title="rContact">☎</span>
+        <select className="vault-select" value={vault.path} onChange={(e) => switchVault(e.target.value)} aria-label="Vault">
+          {vaultFiles.length === 0 && <option value={vault.path}>{vault.name}</option>}
+          {vaultFiles.map((v) => (
+            <option key={v.path} value={v.path}>
+              {v.path === vault.path ? vault.name : v.label}
+            </option>
+          ))}
+        </select>
+        {!mobile && (
+          <>
+            <button onClick={() => setDialog("new")}>+ New Vault</button>
+          </>
+        )}
+      </div>
+      <input
+        className="search"
+        type="search"
+        placeholder="🔍 Search names, phones, notes…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        aria-label="Search"
+      />
+      <div className="tb-group">
+        <button onClick={onSync} disabled={syncState.busy} title={syncText}>
+          {syncState.busy ? "⟳ Syncing…" : "⟳ Sync"}
+        </button>
+        {!mobile && <span className={`sync-status ${syncOffline ? "offline" : ""}`}>{syncText}</span>}
+        <button onClick={() => setDialog("settings")} aria-label="Settings" title="Settings">
+          ⚙
+        </button>
+        <button className="lock-btn" onClick={() => confirmDiscard() && props.onLock()}>
+          🔒 {mobile ? "" : "Lock Vault"}
+        </button>
+      </div>
+    </header>
+    </>
+  );
+
+  const actionBar = (
+    <div className="actionbar">
+      {mobile && (
+        <button className="back" onClick={() => confirmDiscard() && (setMobileView("list"), setDraft(saved))}>
+          ‹ Back
+        </button>
+      )}
+      <button onClick={onNew}>New</button>
+      <button className="primary" onClick={onSave} disabled={!dirty && !isNew}>
+        Save
+      </button>
+      <button onClick={onDelete} disabled={isNew || !saved}>
+        Delete
+      </button>
+      <button onClick={onCancel} disabled={!dirty && !isNew}>
+        Cancel
+      </button>
+      <button
+        onClick={() => (dirty ? notify("Please Save your changes first.") : setDialog("share"))}
+        disabled={isNew || !saved}
+        title="Move this contact to another vault (e.g. a shared company vault)"
+      >
+        ⇪ Move…
+      </button>
+      {dirty && <span className="unsaved">● unsaved changes</span>}
+    </div>
+  );
+
+  const detail = draft ? (
+    <ContactDetail
+      vault={vault}
+      draft={draft}
+      setDraft={setDraft}
+      scan={scan}
+      tab={tab}
+      setTab={setTab}
+      isNew={isNew}
+      dirty={dirty}
+      onExtract={onExtract}
+      notify={notify}
+    />
+  ) : (
+    <div className="empty-detail muted">Select a contact on the left, or press New.</div>
+  );
+
+  return (
+    <div className={`app ${mobile ? "mobile" : "desktop"}`}>
+      {topBar}
+      {mobile ? (
+        mobileView === "list" || !draft ? (
+          <main className="mobile-main">
+            <AlphabetBar letter={letter} onLetter={setLetter} />
+            <MobileList contacts={list} onSelect={select} />
+            <button className="fab" onClick={onNew} aria-label="New contact">
+              +
+            </button>
+          </main>
+        ) : (
+          <main className="mobile-detail">
+            {actionBar}
+            {detail}
+          </main>
+        )
+      ) : (
+        <main className="panes">
+          <section className="left-pane">
+            <AlphabetBar letter={letter} onLetter={setLetter} />
+            <ContactTable contacts={list} selectedId={isNew ? null : selectedId} onSelect={select} />
+            <footer className="statusbar">
+              {list.length} of {vault.contact_count} contacts · {vault.name}
+            </footer>
+          </section>
+          <section className="right-pane">
+            {actionBar}
+            {detail}
+          </section>
+        </main>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+      {dialog === "new" && (
+        <NewVaultDialog
+          onClose={() => setDialog(null)}
+          onCreated={(v) => {
+            setDialog(null);
+            props.onOpened(v);
+          }}
+        />
+      )}
+      {dialog === "import" && (
+        <ImportDialog
+          onClose={() => setDialog(null)}
+          onImported={(v, s) => {
+            setDialog(null);
+            props.onOpened(v, s);
+          }}
+        />
+      )}
+      {dialog === "settings" && (
+        <SettingsDialog
+          vault={vault}
+          onImport={() => setDialog("import")}
+          onEmergencySheet={() => setDialog("sheet")}
+          notify={notify}
+          onClose={() => setDialog(null)}
+          onSaved={() => {
+            props.setVault({ ...vault, has_sync: true });
+            setSyncState({ busy: false, text: "Not synced yet" });
+          }}
+        />
+      )}
+      {dialog === "share" && saved && (
+        <MoveDialog
+          contact={saved}
+          onClose={() => setDialog(null)}
+          onDone={async (result) => {
+            setDialog(null);
+            const name = result.target_vault_name || "the other vault";
+            if (!result.moved) {
+              // "Keep a copy" — linked-copy behaviour, this contact stays.
+              if (result.source) {
+                setSaved(result.source);
+                setDraft(result.source);
+              }
+              await refreshList();
+              notify(`Copied to "${name}".`);
+              scheduleSync();
+              return;
+            }
+            if (!result.source_removed) {
+              // Target saved, but the source could not be deleted: it is still here.
+              await refreshList();
+              notify(`Saved in "${name}", but it could not be removed from this vault. Please delete it here.`);
+              scheduleSync();
+              return;
+            }
+            // Moved: the contact is gone from this vault. Pick the neighbour.
+            const goneId = saved.id;
+            const idx = list.findIndex((x) => x.id === goneId);
+            const neighbours = list.filter((x) => x.id !== goneId);
+            const next = idx >= 0 ? (neighbours[idx] ?? neighbours[idx - 1]) : undefined;
+            setSelectedId(null);
+            setSaved(null);
+            setDraft(null);
+            setScan(null);
+            setMobileView("list");
+            try {
+              const fresh = await backend.listContacts(query, letter === "All" ? null : letter);
+              setList(fresh);
+              const pick = next && fresh.some((x) => x.id === next.id) ? next.id : fresh[0]?.id;
+              if (pick && !mobile) {
+                setSelectedId(pick);
+                await load(pick);
+              }
+            } catch (e) {
+              notify(errorText(e));
+            }
+            props.setVault({
+              ...vault,
+              contact_count: Math.max(0, vault.contact_count - (result.source_removed ? 1 : 0)),
+            });
+            notify(`Moved to "${name}".`);
+            scheduleSync();
+          }}
+        />
+      )}
+      {dialog === "sheet" && <EmergencySheet vault={vault} onClose={() => setDialog(null)} />}
+    </div>
+  );
+}

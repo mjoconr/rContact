@@ -1,0 +1,332 @@
+// Mirrors the serde types in crates/rcontact-core (snake_case JSON).
+
+export interface LabeledValue {
+  label: string;
+  value: string;
+  /** Phone extension (optional; omitted when empty). */
+  ext?: string;
+}
+
+export interface Address {
+  label: string;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  country: string;
+}
+
+export interface CallLogEntry {
+  contact_by: string;
+  scheduled: string;
+  completed: string;
+  contact_type: string;
+  duration: string;
+  flags: number;
+  notes: string;
+}
+
+export interface CredentialEntry {
+  id: string;
+  label: string;
+  url: string;
+  username: string;
+  password: string;
+  notes: string;
+  created_at: number;
+  updated_at: number;
+  source: string;
+  /** Base32 secret or otpauth:// URI; empty/absent = 2FA codes off. */
+  totp_secret?: string;
+  /** Previous passwords, oldest first. */
+  password_history?: PasswordHistoryEntry[];
+}
+
+export interface PasswordHistoryEntry {
+  password: string;
+  changed_at: number;
+}
+
+export interface SharedRecordLink {
+  target_vault_id: string;
+  target_vault_name: string;
+  target_record_id: string;
+  shared_at: number;
+  include_notes: boolean;
+  include_logins: boolean;
+}
+
+export interface Contact {
+  id: string;
+  legacy_id: number | null;
+  row_num: number | null;
+  created: string;
+  created_by: string;
+  modified: string;
+  modified_by: string;
+  salutation: string;
+  prefix: string;
+  first_name: string;
+  middle_name: string;
+  last_name: string;
+  suffix: string;
+  title: string;
+  company: string;
+  department: string;
+  address: Address;
+  phone: string;
+  phone_ext: string;
+  phone_type: string;
+  fax: string;
+  email: string;
+  email_type: string;
+  email_flags: number;
+  flags: number;
+  custom: string[];
+  note1: string;
+  note2: string;
+  categories: string[];
+  phones: LabeledValue[];
+  emails: LabeledValue[];
+  addresses: Address[];
+  dates: LabeledValue[];
+  websites: LabeledValue[];
+  extra_fields: LabeledValue[];
+  call_log: CallLogEntry[];
+  credentials: CredentialEntry[];
+  conflict_of: string | null;
+  shared_links?: SharedRecordLink[];
+  updated_at: number;
+  device_id: string;
+}
+
+export interface ContactSummary {
+  id: string;
+  row_num: number | null;
+  company: string;
+  last_name: string;
+  first_name: string;
+  display_name: string;
+  letter: string;
+  phone: string;
+  has_logins: boolean;
+  login_count: number;
+  flagged_notes: boolean;
+  is_conflict_copy: boolean;
+  shared_count: number;
+  snippet: string | null;
+}
+
+export type Confidence = "low" | "medium" | "high";
+
+export interface CredentialSuggestion {
+  source_field: string;
+  label: string;
+  url: string;
+  username: string;
+  password: string;
+  is_pin: boolean;
+  confidence: Confidence;
+  lines: number[];
+}
+
+export interface NoteScan {
+  flagged: boolean;
+  suggestions: CredentialSuggestion[];
+}
+
+export interface VaultFile {
+  path: string;
+  file_name: string;
+  label: string;
+}
+
+export interface VaultInfo {
+  path: string;
+  vault_id: string;
+  name: string;
+  custom_labels: string[];
+  contact_count: number;
+  has_sync: boolean;
+}
+
+export interface ImportStats {
+  signature: string;
+  version: string;
+  contacts: number;
+  categories: number;
+  phones: number;
+  emails: number;
+  addresses: number;
+  dates: number;
+  websites: number;
+  extra_fields: number;
+  call_log_entries: number;
+  orphaned_rows: number;
+  flagged_notes: number;
+  suggested_logins: number;
+}
+
+export interface ImportOutcome {
+  stats: ImportStats;
+  vault: VaultInfo;
+}
+
+export interface SyncConfigView {
+  server_url: string;
+  has_token: boolean;
+}
+
+export interface SyncReport {
+  pulled: number;
+  pushed: number;
+  merged: number;
+  conflicts: number;
+  conflict_copies: number;
+  rejected: number;
+  retries: number;
+  latest_seq: number;
+}
+
+export function emptyAddress(label = ""): Address {
+  return { label, street: "", city: "", state: "", zip: "", country: "" };
+}
+
+export function newContact(): Contact {
+  return {
+    id: "",
+    legacy_id: null,
+    row_num: null,
+    created: "",
+    created_by: "",
+    modified: "",
+    modified_by: "",
+    salutation: "",
+    prefix: "",
+    first_name: "",
+    middle_name: "",
+    last_name: "",
+    suffix: "",
+    title: "",
+    company: "",
+    department: "",
+    address: emptyAddress("Main"),
+    phone: "",
+    phone_ext: "",
+    phone_type: "Office",
+    fax: "",
+    email: "",
+    email_type: "Internet",
+    email_flags: 0,
+    flags: 0,
+    custom: ["", "", "", ""],
+    note1: "",
+    note2: "",
+    categories: [],
+    phones: [],
+    emails: [],
+    addresses: [],
+    dates: [],
+    websites: [],
+    extra_fields: [],
+    call_log: [],
+    credentials: [],
+    conflict_of: null,
+    updated_at: 0,
+    device_id: "",
+  };
+}
+
+export function newCredential(partial: Partial<CredentialEntry> = {}): CredentialEntry {
+  const now = Date.now();
+  return {
+    id: crypto.randomUUID ? crypto.randomUUID() : `${now}-${Math.random()}`,
+    label: "",
+    url: "",
+    username: "",
+    password: "",
+    notes: "",
+    created_at: now,
+    updated_at: now,
+    source: "",
+    ...partial,
+  };
+}
+
+/** Result of an update check (desktop builds only do real checks). */
+export interface UpdateStatus {
+  available: boolean;
+  /** The updater signing key is set up in this build. */
+  configured: boolean;
+  version?: string | null;
+  notes?: string | null;
+  current_version: string;
+  message?: string | null;
+}
+
+export type PasswordMode = "random" | "passphrase";
+
+export interface PasswordOptions {
+  mode: PasswordMode;
+  length: number;
+  uppercase: boolean;
+  lowercase: boolean;
+  numbers: boolean;
+  symbols: boolean;
+  avoid_ambiguous: boolean;
+  custom_symbols: string | null;
+  word_count: number;
+  separator: string;
+  include_number: boolean;
+  capitalize: boolean;
+}
+
+export const DEFAULT_PASSWORD_OPTIONS: PasswordOptions = {
+  mode: "random",
+  length: 16,
+  uppercase: true,
+  lowercase: true,
+  numbers: true,
+  symbols: true,
+  avoid_ambiguous: true,
+  custom_symbols: null,
+  word_count: 4,
+  separator: "-",
+  include_number: true,
+  capitalize: true,
+};
+
+export interface TotpCode {
+  code: string;
+  seconds_remaining: number;
+  period: number;
+}
+
+/** Result of moving/copying a contact to another vault. */
+export interface TransferResult {
+  /** The source contact (with updated share links) when a copy was kept; null after a move. */
+  source: Contact | null;
+  target_vault_name: string;
+  /** false = a copy was kept in this vault. */
+  moved: boolean;
+  source_removed: boolean;
+}
+
+export interface ShareTarget {
+  vault_id: string;
+  path: string;
+  label: string;
+  needs_password: boolean;
+}
+
+export interface QuickUnlockStatus {
+  supported: boolean;
+  enabled: boolean;
+}
+
+/** Kind of build (from the Rust `platform_info` command). */
+export interface PlatformInfo {
+  kind: "desktop" | "mobile";
+  os: string;
+  mobile: boolean;
+}

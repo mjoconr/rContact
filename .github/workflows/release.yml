@@ -1,0 +1,193 @@
+name: Release
+
+# Push a tag like v0.2.0 (after bumping the version, see README) or run the
+# workflow by hand. It creates a DRAFT GitHub Release containing:
+#   * desktop installers for macOS (Apple Silicon + Intel), Windows and Linux
+#   * latest.json + signatures for the in-app auto-updater
+#   * standalone rcontact-sync-server and rcontact-import binaries + SHA256SUMS.txt
+# Review the draft, then press "Publish release".
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  # Updater signing (see README "Auto-update signing key"). Optional: without
+  # it the installers are still built, just without updater artifacts.
+  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+  HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+
+jobs:
+  desktop:
+    name: Desktop app (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+            args: --target aarch64-apple-darwin
+            rust_targets: aarch64-apple-darwin
+          - name: macOS (Intel)
+            os: macos-latest
+            args: --target x86_64-apple-darwin
+            rust_targets: x86_64-apple-darwin
+          - name: Linux
+            os: ubuntu-22.04
+            args: ""
+            rust_targets: ""
+          - name: Windows
+            os: windows-latest
+            args: ""
+            rust_targets: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
+            libayatana-appindicator3-dev libssl-dev libxdo-dev libdbus-1-dev pkg-config patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/rcontact-app/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: apps/rcontact-app
+        run: npm ci
+
+      # createUpdaterArtifacts needs the signing key. If the secret is not
+      # configured yet, still ship plain installers instead of failing.
+      - name: Disable updater artifacts (no signing key configured)
+        if: env.HAS_SIGNING_KEY != 'true'
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "apps/rcontact-app/src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(p, "utf8"));
+            c.bundle.createUpdaterArtifacts = false;
+            fs.writeFileSync(p, JSON.stringify(c, null, 2));
+          '
+          echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set - building without auto-update artifacts."
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/rcontact-app
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: "rContact ${{ env.RELEASE_TAG }}"
+          releaseBody: "See the assets below to download rContact for your platform. Existing installs will offer this update automatically."
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: ${{ env.HAS_SIGNING_KEY == 'true' }}
+          args: ${{ matrix.args }}
+
+  # Standalone command-line binaries (no GUI libraries needed).
+  cli:
+    name: CLI + server (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            label: linux-x86_64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            label: macos-aarch64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            label: macos-x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            label: windows-x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }} -p rcontact-sync-server -p rcontact-import
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-cli
+          ext=""
+          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
+          # Plain binaries (used by deploy/systemd/rcontact-sync-update.sh)…
+          for bin in rcontact-sync-server rcontact-import; do
+            cp "target/${{ matrix.target }}/release/${bin}${ext}" "dist-cli/${bin}-${{ matrix.label }}${ext}"
+          done
+          # …and a friendly archive with README + LICENSE.
+          out="rcontact-tools-${{ env.RELEASE_TAG }}-${{ matrix.label }}"
+          mkdir "$out"
+          for bin in rcontact-sync-server rcontact-import; do
+            cp "target/${{ matrix.target }}/release/${bin}${ext}" "$out/"
+          done
+          cp LICENSE README.md "$out/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "dist-cli/$out.zip" "$out" > /dev/null
+          else
+            tar czf "dist-cli/$out.tar.gz" "$out"
+          fi
+          ls -l dist-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.label }}
+          path: dist-cli/*
+          if-no-files-found: error
+
+  # Gather every CLI/server file, write SHA256SUMS.txt and attach all of it to
+  # the draft release (after the desktop job has created it).
+  publish-cli:
+    name: Attach CLI binaries + SHA256SUMS.txt
+    needs: [desktop, cli]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: dist-cli
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist-cli
+        run: |
+          set -euo pipefail
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          draft: true
+          files: dist-cli/*

@@ -1,0 +1,458 @@
+//! rContact zero-knowledge sync server.
+//!
+//! Stores opaque encrypted envelopes per vault and hands them back in order.
+//! It never sees plaintext, master passwords or vault keys: compromise of the
+//! server (or its disk) reveals nothing but ciphertext, record UUIDs,
+//! timestamps and device ids.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use axum::{
+    extract::{DefaultBodyLimit, Path as UrlPath, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use base64::Engine;
+use rcontact_core::sync::{
+    Envelope, ErrorResponse, PullResponse, PushRequest, PushResponse, StoredEnvelope,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+/// Max envelopes returned per pull page.
+pub const PAGE_SIZE: i64 = 500;
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+const PAGE_LEN: usize = PAGE_SIZE as usize;
+/// Max size of one ciphertext (bytes, base64-decoded).
+pub const MAX_CIPHERTEXT: usize = 4 * 1024 * 1024;
+/// Max request body (whole push). Large enough for the first push of a big
+/// imported vault, small enough to bound memory per request.
+pub const MAX_BODY: usize = 64 * 1024 * 1024;
+/// Max envelopes accepted in one push.
+pub const MAX_ENVELOPES_PER_PUSH: usize = 50_000;
+
+/// Access control. Tokens are stored as SHA-256 digests and compared in constant time.
+#[derive(Clone, Default)]
+pub struct AuthConfig {
+    per_vault: HashMap<String, [u8; 32]>,
+    global: Option<[u8; 32]>,
+}
+
+impl std::fmt::Debug for AuthConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthConfig")
+            .field("vaults", &self.per_vault.keys().collect::<Vec<_>>())
+            .field("global", &self.global.is_some())
+            .finish()
+    }
+}
+
+fn digest(s: &str) -> [u8; 32] {
+    Sha256::digest(s.as_bytes()).into()
+}
+
+fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    use subtle::ConstantTimeEq;
+    a.ct_eq(b).into()
+}
+
+impl AuthConfig {
+    /// A token valid for every vault on this server.
+    pub fn with_global_token(mut self, token: &str) -> Self {
+        self.global = Some(digest(token));
+        self
+    }
+
+    /// A token valid for one vault only.
+    pub fn with_vault_token(mut self, vault_id: &str, token: &str) -> Self {
+        self.per_vault.insert(vault_id.to_string(), digest(token));
+        self
+    }
+
+    /// Parse `"vault_id=token,vault_id2=token2"`.
+    pub fn parse_vault_tokens(mut self, spec: &str) -> Result<Self, String> {
+        for pair in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (v, t) = pair
+                .split_once('=')
+                .ok_or_else(|| format!("bad token spec '{pair}' (want vault_id=token)"))?;
+            if t.len() < 16 {
+                return Err(format!("token for vault {v} is too short (min 16 chars)"));
+            }
+            self = self.with_vault_token(v.trim(), t.trim());
+        }
+        Ok(self)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.per_vault.is_empty() && self.global.is_none()
+    }
+
+    fn allows(&self, vault_id: &str, token: &str) -> bool {
+        let d = digest(token);
+        let vault_ok = self.per_vault.get(vault_id).is_some_and(|t| ct_eq(t, &d));
+        let global_ok = self.global.as_ref().is_some_and(|t| ct_eq(t, &d));
+        vault_ok || global_ok
+    }
+}
+
+pub struct AppState {
+    db: Mutex<Connection>,
+    auth: AuthConfig,
+}
+
+pub type SharedState = Arc<AppState>;
+
+/// Open (or create) the server database.
+///
+/// On Unix the file is created / tightened to `0600`: it only holds
+/// ciphertext, but record ids, timestamps and device ids are still metadata.
+pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
+    restrict_db_file(path).map_err(|e| {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+            Some(format!("cannot prepare database file: {e}")),
+        )
+    })?;
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    init_db(&conn)?;
+    Ok(conn)
+}
+
+fn restrict_db_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        if !path.exists() {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)?;
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+pub fn open_memory_db() -> rusqlite::Result<Connection> {
+    let conn = Connection::open_in_memory()?;
+    init_db(&conn)?;
+    Ok(conn)
+}
+
+fn init_db(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL;
+         PRAGMA synchronous=NORMAL;
+         CREATE TABLE IF NOT EXISTS envelopes (
+             seq INTEGER PRIMARY KEY AUTOINCREMENT,
+             vault_id TEXT NOT NULL,
+             record_id TEXT NOT NULL,
+             device_id TEXT NOT NULL,
+             updated_at INTEGER NOT NULL,
+             deleted INTEGER NOT NULL,
+             ciphertext BLOB NOT NULL,
+             received_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_env_vault_seq ON envelopes(vault_id, seq);
+         CREATE INDEX IF NOT EXISTS idx_env_vault_record ON envelopes(vault_id, record_id, seq);",
+    )
+}
+
+pub fn state(conn: Connection, auth: AuthConfig) -> SharedState {
+    Arc::new(AppState {
+        db: Mutex::new(conn),
+        auth,
+    })
+}
+
+pub fn router(state: SharedState) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/v1/vaults/{vault_id}/push", post(push))
+        .route("/v1/vaults/{vault_id}/pull", get(pull))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .with_state(state)
+}
+
+/// Serve on an already-bound listener (used by `main` and integration tests).
+pub async fn serve(listener: tokio::net::TcpListener, state: SharedState) -> std::io::Result<()> {
+    axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+}
+
+struct ApiError(StatusCode, String, Option<i64>);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.0,
+            Json(ErrorResponse {
+                error: self.1,
+                latest_seq: self.2,
+            }),
+        )
+            .into_response()
+    }
+}
+
+fn internal<E: std::fmt::Display>(e: E) -> ApiError {
+    tracing::error!("internal error: {e}");
+    ApiError(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal error".into(),
+        None,
+    )
+}
+
+fn valid_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn authorize(state: &AppState, headers: &HeaderMap, vault_id: &str) -> Result<(), ApiError> {
+    if !valid_id(vault_id) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid vault id".into(),
+            None,
+        ));
+    }
+    let token = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if token.is_empty() || !state.auth.allows(vault_id, token) {
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized".into(),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+fn latest_seq(conn: &Connection, vault_id: &str) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(seq), 0) FROM envelopes WHERE vault_id = ?1",
+        params![vault_id],
+        |r| r.get(0),
+    )
+}
+
+async fn health() -> impl IntoResponse {
+    Json(
+        serde_json::json!({"status": "ok", "service": "rcontact-sync-server", "version": env!("CARGO_PKG_VERSION")}),
+    )
+}
+
+#[derive(Deserialize)]
+struct PullQuery {
+    #[serde(default)]
+    since: i64,
+}
+
+/// Run blocking SQLite work off the async executor so one slow query never
+/// stalls every other connection's I/O.
+async fn run_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f).await.map_err(internal)?
+}
+
+async fn pull(
+    State(state): State<SharedState>,
+    UrlPath(vault_id): UrlPath<String>,
+    Query(q): Query<PullQuery>,
+    headers: HeaderMap,
+) -> Result<Json<PullResponse>, ApiError> {
+    authorize(&state, &headers, &vault_id)?;
+    let since = q.since.max(0);
+    run_blocking(move || pull_db(&state, &vault_id, since))
+        .await
+        .map(Json)
+}
+
+fn pull_db(state: &AppState, vault_id: &str, since: i64) -> Result<PullResponse, ApiError> {
+    let conn = state.db.lock().map_err(internal)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT seq, record_id, device_id, updated_at, deleted, ciphertext FROM envelopes
+             WHERE vault_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
+        )
+        .map_err(internal)?;
+    let mut envelopes: Vec<StoredEnvelope> = stmt
+        .query_map(params![vault_id, since, PAGE_SIZE + 1], |r| {
+            let ct: Vec<u8> = r.get(5)?;
+            Ok(StoredEnvelope {
+                seq: r.get(0)?,
+                envelope: Envelope {
+                    record_id: r.get(1)?,
+                    device_id: r.get(2)?,
+                    updated_at: r.get(3)?,
+                    deleted: r.get::<_, i64>(4)? != 0,
+                    ciphertext: base64::engine::general_purpose::STANDARD.encode(ct),
+                },
+            })
+        })
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)?;
+    let has_more = envelopes.len() > PAGE_LEN;
+    envelopes.truncate(PAGE_LEN);
+    drop(stmt);
+    let latest = latest_seq(&conn, vault_id).map_err(internal)?;
+    Ok(PullResponse {
+        envelopes,
+        latest_seq: latest,
+        has_more,
+    })
+}
+
+async fn push(
+    State(state): State<SharedState>,
+    UrlPath(vault_id): UrlPath<String>,
+    headers: HeaderMap,
+    Json(req): Json<PushRequest>,
+) -> Result<Json<PushResponse>, ApiError> {
+    authorize(&state, &headers, &vault_id)?;
+    if req.envelopes.len() > MAX_ENVELOPES_PER_PUSH {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too many records in one push".into(),
+            None,
+        ));
+    }
+    // Validate first (outside the lock).
+    let mut decoded = Vec::with_capacity(req.envelopes.len());
+    for e in &req.envelopes {
+        if !valid_id(&e.record_id) || !valid_id(&e.device_id) {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "invalid record or device id".into(),
+                None,
+            ));
+        }
+        let ct = base64::engine::general_purpose::STANDARD
+            .decode(&e.ciphertext)
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "ciphertext must be base64".into(),
+                    None,
+                )
+            })?;
+        if ct.len() > MAX_CIPHERTEXT {
+            return Err(ApiError(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "record too large".into(),
+                None,
+            ));
+        }
+        decoded.push(ct);
+    }
+    run_blocking(move || push_db(&state, &vault_id, &req, decoded))
+        .await
+        .map(Json)
+}
+
+fn push_db(
+    state: &AppState,
+    vault_id: &str,
+    req: &PushRequest,
+    decoded: Vec<Vec<u8>>,
+) -> Result<PushResponse, ApiError> {
+    let mut conn = state.db.lock().map_err(internal)?;
+    let tx = conn.transaction().map_err(internal)?;
+    // Optimistic concurrency: reject if any record changed since the client's view.
+    for e in &req.envelopes {
+        let newer: Option<i64> = tx
+            .query_row(
+                "SELECT seq FROM envelopes WHERE vault_id = ?1 AND record_id = ?2 AND seq > ?3 LIMIT 1",
+                params![vault_id, e.record_id, req.base_seq],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        if newer.is_some() {
+            let latest = latest_seq(&tx, vault_id).map_err(internal)?;
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "record changed on server; pull and retry".into(),
+                Some(latest),
+            ));
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0);
+    for (e, ct) in req.envelopes.iter().zip(decoded) {
+        tx.execute(
+            "INSERT INTO envelopes (vault_id, record_id, device_id, updated_at, deleted, ciphertext, received_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![vault_id, e.record_id, e.device_id, e.updated_at, i64::from(e.deleted), ct, now],
+        )
+        .map_err(internal)?;
+        let seq = tx.last_insert_rowid();
+        // Compaction: only the newest version of each record is needed.
+        tx.execute(
+            "DELETE FROM envelopes WHERE vault_id = ?1 AND record_id = ?2 AND seq < ?3",
+            params![vault_id, e.record_id, seq],
+        )
+        .map_err(internal)?;
+    }
+    let latest = latest_seq(&tx, vault_id).map_err(internal)?;
+    tx.commit().map_err(internal)?;
+    tracing::info!(vault = %vault_id, count = req.envelopes.len(), latest, "push accepted");
+    Ok(PushResponse {
+        accepted: req.envelopes.len(),
+        latest_seq: latest,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_check_uses_digests_and_constant_time_compare() {
+        let a = digest("token-aaaaaaaaaaaaaaaa");
+        let b = digest("token-aaaaaaaaaaaaaaab");
+        assert!(ct_eq(&a, &a));
+        assert!(!ct_eq(&a, &b));
+        let auth = AuthConfig::default()
+            .with_vault_token("v1", "v1-token-0123456789")
+            .with_global_token("global-token-0123456789");
+        assert!(auth.allows("v1", "v1-token-0123456789"));
+        assert!(auth.allows("v2", "global-token-0123456789"));
+        assert!(!auth.allows("v2", "v1-token-0123456789"));
+        assert!(!auth.allows("v1", "v1-token-012345678"));
+        assert!(!auth.allows("v1", ""));
+    }
+
+    #[test]
+    fn ids_are_restricted() {
+        assert!(valid_id("3f2b6c1e-0000-4000-8000-000000000000"));
+        assert!(valid_id("__keyring__"));
+        for bad in ["", "..", "a/b", "a%2Fb", "a b", "ä", &"x".repeat(129)] {
+            assert!(!valid_id(bad), "{bad:?}");
+        }
+    }
+}

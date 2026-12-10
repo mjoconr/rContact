@@ -1,0 +1,13 @@
+[Unit]
+Description=Update rcontact-sync-server from GitHub Releases (verified, with rollback)
+Documentation=https://github.com/mjoconr/rContact
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rcontact-sync-update.sh
+# Needs root to replace /usr/local/bin/rcontact-sync-server and restart the unit.
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true

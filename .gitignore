@@ -1,0 +1,35 @@
+# Rust / Node build output
+target/
+node_modules/
+apps/rcontact-app/dist/
+apps/rcontact-app/src-tauri/gen/
+apps/rcontact-app/src-tauri/target/
+
+# NEVER commit real data or vaults
+*.mdb
+*.MDB
+*.ldb
+*.LDB
+*.mdp
+*.MDP
+*.vault
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.db
+metz_data/
+exports/
+
+# Env / secrets
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.tsbuildinfo
