@@ -44,7 +44,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNGQjhERTg1OEZFQ0UyM0YKUldRLzR1eVBoZDY0UCtvdHd1cGRxUE9FL0FOVFRpTCtKK21LY0IrelVwRUJ0NCsyNWpsbDZMYWoK",
       "endpoints": [
         "https://github.com/mjoconr/rContact/releases/latest/download/latest.json"
       ],

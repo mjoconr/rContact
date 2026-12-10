@@ -544,7 +544,8 @@ This prints a **public key** and writes the **private key** to
    `apps/rcontact-app/src-tauri/tauri.conf.json` and commit it.
 2. In GitHub → *Settings → Secrets and variables → Actions*, add:
    - `TAURI_SIGNING_PRIVATE_KEY` — the **contents** of `~/.tauri/rcontact.key`
-   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — the password you chose (if any)
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — the password you chose (omit it for
+     a passwordless key)
 3. Back up the private key somewhere safe. **If you lose it, installed copies can
    never auto-update again** (users would have to reinstall manually), and never
    commit it.
@@ -564,8 +565,9 @@ Without the secret the workflow still builds installers, just without
    git push origin main v0.2.0
    ```
    (or run the **Release** workflow by hand from the *Actions* tab and enter the tag).
-3. The workflow creates a **draft** release with installers, `latest.json`
-   and the CLI/server archives. Review it, then click **Publish release**.
+3. The workflow builds the installers, `latest.json` and the CLI/server
+   binaries into a draft release and publishes it automatically once every
+   asset (including `SHA256SUMS.txt`) is attached.
    Running apps find the update through
    `https://github.com/mjoconr/rContact/releases/latest/download/latest.json`.
 

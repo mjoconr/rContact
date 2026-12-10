@@ -1,11 +1,14 @@
 name: Release
 
 # Push a tag like v0.2.0 (after bumping the version, see README) or run the
-# workflow by hand. It creates a DRAFT GitHub Release containing:
+# workflow by hand. It builds a GitHub Release containing:
 #   * desktop installers for macOS (Apple Silicon + Intel), Windows and Linux
 #   * latest.json + signatures for the in-app auto-updater
 #   * standalone rcontact-sync-server and rcontact-import binaries + SHA256SUMS.txt
-# Review the draft, then press "Publish release".
+# The release stays a draft while the jobs upload, and the final "publish" job
+# publishes it once every asset (incl. SHA256SUMS.txt) is attached, so
+# releases/latest/download/latest.json and rcontact-sync-update.sh only ever
+# see a complete release.
 
 on:
   push:
@@ -29,8 +32,36 @@ env:
   HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
 
 jobs:
+  # Create (or reuse) one draft release up front so the parallel matrix jobs
+  # below all upload into the same release instead of racing to create it.
+  create-release:
+    name: Create draft release
+    runs-on: ubuntu-22.04
+    outputs:
+      release_id: ${{ steps.release.outputs.id }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          find_id() {
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+              --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .id" | head -n1
+          }
+          id="$(find_id)"
+          if [ -z "$id" ]; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft \
+              --target "$GITHUB_SHA" --title "rContact $RELEASE_TAG" \
+              --notes "See the assets below to download rContact for your platform. Existing installs will offer this update automatically."
+            id="$(find_id)"
+          fi
+          [ -n "$id" ] || { echo "could not create release $RELEASE_TAG" >&2; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   desktop:
     name: Desktop app (${{ matrix.name }})
+    needs: create-release
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -99,11 +130,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/rcontact-app
-          tagName: ${{ env.RELEASE_TAG }}
-          releaseName: "rContact ${{ env.RELEASE_TAG }}"
-          releaseBody: "See the assets below to download rContact for your platform. Existing installs will offer this update automatically."
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.create-release.outputs.release_id }}
           includeUpdaterJson: ${{ env.HAS_SIGNING_KEY == 'true' }}
           args: ${{ matrix.args }}
 
@@ -186,8 +213,22 @@ jobs:
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Attach to the release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          draft: true
-          files: dist-cli/*
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$RELEASE_TAG" dist-cli/* --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Publish the draft once all desktop installers, latest.json and CLI files
+  # are attached.
+  publish:
+    name: Publish release
+    needs: [desktop, publish-cli]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets \
+            --jq '.url, .isDraft, (.assets[].name)'
