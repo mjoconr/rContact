@@ -51,10 +51,13 @@ jobs:
           }
           id="$(find_id)"
           if [ -z "$id" ]; then
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft \
-              --target "$GITHUB_SHA" --title "rContact $RELEASE_TAG" \
-              --notes "See the assets below to download rContact for your platform. Existing installs will offer this update automatically."
-            id="$(find_id)"
+            # Take the id straight from the create response: the release list
+            # API can lag a few seconds behind a brand-new draft.
+            id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$RELEASE_TAG" -f target_commitish="$GITHUB_SHA" \
+              -f name="rContact $RELEASE_TAG" -F draft=true -F prerelease=false \
+              -f body="See the assets below to download rContact for your platform. Existing installs will offer this update automatically." \
+              --jq .id)"
           fi
           [ -n "$id" ] || { echo "could not create release $RELEASE_TAG" >&2; exit 1; }
           echo "id=$id" >> "$GITHUB_OUTPUT"
