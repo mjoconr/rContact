@@ -13,7 +13,8 @@ Wants=network-online.target
 Type=simple
 User=rcontact
 Group=rcontact
-# RCONTACT_SYNC_DB, RCONTACT_SYNC_BIND, RCONTACT_SYNC_TOKENS (or RCONTACT_SYNC_TOKEN)
+# RCONTACT_SYNC_DB, RCONTACT_SYNC_BIND (+ optional legacy RCONTACT_SYNC_TOKENS / RCONTACT_SYNC_TOKEN).
+# Per-vault tokens: `sudo -u rcontact rcontact-sync-server admin` (or `token create`) — no restart needed.
 EnvironmentFile=/etc/rcontact/sync.env
 ExecStart=/usr/local/bin/rcontact-sync-server
 Restart=on-failure

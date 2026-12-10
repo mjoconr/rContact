@@ -334,25 +334,25 @@ sudo install -d -m 0750 -o rcontact -g rcontact /var/lib/rcontact
 sudo install -d -m 0750 /etc/rcontact
 ```
 
-### 2. Choose tokens
-
-Every request needs a Bearer token. Tokens are stored on the server only as
-SHA-256 digests. Use **one token per vault** (recommended) — each vault's token
-only unlocks that vault's encrypted data on the server:
+### 2. Configure
 
 ```bash
-# Vault IDs are shown in each vault's Settings dialog.
 sudo tee /etc/rcontact/sync.env >/dev/null <<EOF
 RCONTACT_SYNC_DB=/var/lib/rcontact/sync.sqlite
 RCONTACT_SYNC_BIND=127.0.0.1:8787
-RCONTACT_SYNC_TOKENS=<vault_id_1>=$(openssl rand -hex 32),<vault_id_2>=$(openssl rand -hex 32)
 EOF
 sudo chmod 600 /etc/rcontact/sync.env
-sudo cat /etc/rcontact/sync.env     # note each token to enter in the app
 ```
 
-Prefer a single token for every vault? Use `RCONTACT_SYNC_TOKEN=$(openssl rand -hex 32)`
-(at least 16 characters) instead of `RCONTACT_SYNC_TOKENS`.
+Every request needs a Bearer token that is valid **for that vault**. Tokens are
+issued over SSH with the server's own admin commands ([step 5](#5-manage-vaults-and-tokens-over-ssh))
+and stored in the server database only as SHA-256 digests.
+
+Legacy / fallback: tokens can still be put in `sync.env` — per vault with
+`RCONTACT_SYNC_TOKENS=<vault_id_1>=$(openssl rand -hex 32),<vault_id_2>=…`, or
+one token for every vault with `RCONTACT_SYNC_TOKEN=$(openssl rand -hex 32)`
+(at least 16 characters). Env tokens need a service restart to change; database
+tokens don't. Both kinds work side by side.
 
 ### 3. systemd service
 
@@ -386,6 +386,36 @@ curl -s https://sync.example.com/health
 Caddy obtains and renews the Let's Encrypt certificate automatically. In the
 app, use `https://sync.example.com` as the server address.
 
+### 5. Manage vaults and tokens over SSH
+
+There is **no web admin interface** — administration only happens in a shell on
+the server (SSH / `pct enter`). Run the admin commands as the service user so
+the database keeps its `0600` `rcontact` ownership. They find the database via
+`--db`, `RCONTACT_SYNC_DB`, `/etc/rcontact/sync.env` (when readable) or
+`/var/lib/rcontact/sync.sqlite`, and refuse to create a new one (start the
+service once first). Every change applies to the **running** server's next
+request — no restart needed.
+
+```bash
+# Interactive terminal UI: vaults (records, size, last sync, tokens) and their tokens.
+#   n new token · a new vault+token · r rotate · x revoke · d delete vault · R refresh · q quit
+sudo -u rcontact rcontact-sync-server admin
+
+# Issue a token for a vault (Vault ID: in the app under Settings → Sync).
+# The token is printed ONCE on stdout — copy it into the app.
+sudo -u rcontact rcontact-sync-server token create <vault_id> --label "Laptop"
+
+sudo -u rcontact rcontact-sync-server token list [--vault <vault_id>]
+sudo -u rcontact rcontact-sync-server token rotate <vault_id>   # revoke all + issue a new one
+sudo -u rcontact rcontact-sync-server token revoke <token_id>   # ids from `token list`
+
+sudo -u rcontact rcontact-sync-server vault list
+sudo -u rcontact rcontact-sync-server vault delete <vault_id> --yes   # records + tokens
+```
+
+A token only ever unlocks the vault it was issued for. Vault contents stay
+encrypted with the vault's master password — the server never sees them.
+
 ### API
 
 `GET /health`, `GET /v1/vaults/{vault_id}/pull?since={seq}`,
@@ -412,8 +442,8 @@ The sync server is tiny, so an unprivileged Proxmox LXC container is ideal.
    apt update && apt install -y curl ca-certificates jq caddy
    ```
    then fetch the `deploy/systemd/` files (`git clone https://github.com/mjoconr/rContact.git`
-   or download them from GitHub) and follow [steps 1–4 above](#1-install-the-binary) to install the binary,
-   tokens, the systemd unit and the Caddyfile. (If the container is only reached
+   or download them from GitHub) and follow [steps 1–5 above](#1-install-the-binary) to install the binary,
+   config, the systemd unit and the Caddyfile, then issue per-vault tokens. (If the container is only reached
    over Tailscale or your LAN you can skip Caddy — the app accepts plain `http://`
    for `localhost`, LAN and Tailscale `100.64–127.x` addresses.)
 3. **Turn on automatic updates** — a daily timer checks

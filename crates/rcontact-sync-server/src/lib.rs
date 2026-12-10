@@ -25,6 +25,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+pub mod store;
+pub use store::valid_id;
+
 /// Max envelopes returned per pull page.
 pub const PAGE_SIZE: i64 = 500;
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -125,6 +128,20 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// Open an **existing** server database for administration (CLI / TUI).
+///
+/// Refuses to create a new file so a mistyped `--db` path can't silently
+/// issue tokens into a database the running server never reads.
+pub fn open_existing_db(path: &Path) -> Result<Connection, String> {
+    if !path.is_file() {
+        return Err(format!(
+            "database {} not found — start the server once (it creates the file) or pass --db / RCONTACT_SYNC_DB",
+            path.display()
+        ));
+    }
+    open_db(path).map_err(|e| format!("cannot open {}: {e}", path.display()))
+}
+
 fn restrict_db_file(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -165,7 +182,8 @@ fn init_db(conn: &Connection) -> rusqlite::Result<()> {
          );
          CREATE INDEX IF NOT EXISTS idx_env_vault_seq ON envelopes(vault_id, seq);
          CREATE INDEX IF NOT EXISTS idx_env_vault_record ON envelopes(vault_id, record_id, seq);",
-    )
+    )?;
+    store::migrate(conn)
 }
 
 pub fn state(conn: Connection, auth: AuthConfig) -> SharedState {
@@ -217,14 +235,15 @@ fn internal<E: std::fmt::Display>(e: E) -> ApiError {
     )
 }
 
-fn valid_id(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 128
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-fn authorize(state: &AppState, headers: &HeaderMap, vault_id: &str) -> Result<(), ApiError> {
+/// Accept the request if the Bearer token is (a) an active SQLite-backed token
+/// issued for this exact vault, or (b) an env-configured
+/// `RCONTACT_SYNC_TOKENS` / `RCONTACT_SYNC_TOKEN` token. DB tokens are read
+/// live, so admin changes apply to the very next request.
+async fn authorize(
+    state: &SharedState,
+    headers: &HeaderMap,
+    vault_id: &str,
+) -> Result<(), ApiError> {
     if !valid_id(vault_id) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -237,14 +256,26 @@ fn authorize(state: &AppState, headers: &HeaderMap, vault_id: &str) -> Result<()
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
         .unwrap_or("");
-    if token.is_empty() || !state.auth.allows(vault_id, token) {
-        return Err(ApiError(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized".into(),
-            None,
-        ));
+    let unauthorized = || ApiError(StatusCode::UNAUTHORIZED, "unauthorized".into(), None);
+    if token.is_empty() {
+        return Err(unauthorized());
     }
-    Ok(())
+    if state.auth.allows(vault_id, token) {
+        return Ok(());
+    }
+    let d = digest(token);
+    let st = Arc::clone(state);
+    let vault = vault_id.to_string();
+    let ok = run_blocking(move || {
+        let conn = st.db.lock().map_err(internal)?;
+        store::db_token_allows(&conn, &vault, &d).map_err(internal)
+    })
+    .await?;
+    if ok {
+        Ok(())
+    } else {
+        Err(unauthorized())
+    }
 }
 
 fn latest_seq(conn: &Connection, vault_id: &str) -> rusqlite::Result<i64> {
@@ -281,7 +312,7 @@ async fn pull(
     Query(q): Query<PullQuery>,
     headers: HeaderMap,
 ) -> Result<Json<PullResponse>, ApiError> {
-    authorize(&state, &headers, &vault_id)?;
+    authorize(&state, &headers, &vault_id).await?;
     let since = q.since.max(0);
     run_blocking(move || pull_db(&state, &vault_id, since))
         .await
@@ -330,7 +361,7 @@ async fn push(
     headers: HeaderMap,
     Json(req): Json<PushRequest>,
 ) -> Result<Json<PushResponse>, ApiError> {
-    authorize(&state, &headers, &vault_id)?;
+    authorize(&state, &headers, &vault_id).await?;
     if req.envelopes.len() > MAX_ENVELOPES_PER_PUSH {
         return Err(ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -398,11 +429,7 @@ fn push_db(
             ));
         }
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_millis()).ok())
-        .unwrap_or(0);
+    let now = store::now_ms();
     for (e, ct) in req.envelopes.iter().zip(decoded) {
         tx.execute(
             "INSERT INTO envelopes (vault_id, record_id, device_id, updated_at, deleted, ciphertext, received_at)
@@ -445,6 +472,29 @@ mod tests {
         assert!(!auth.allows("v2", "v1-token-0123456789"));
         assert!(!auth.allows("v1", "v1-token-012345678"));
         assert!(!auth.allows("v1", ""));
+    }
+
+    #[test]
+    fn existing_databases_gain_the_token_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        {
+            // A v0.2.0-era database: envelopes only.
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE envelopes (seq INTEGER PRIMARY KEY AUTOINCREMENT, vault_id TEXT NOT NULL,
+                 record_id TEXT NOT NULL, device_id TEXT NOT NULL, updated_at INTEGER NOT NULL,
+                 deleted INTEGER NOT NULL, ciphertext BLOB NOT NULL, received_at INTEGER NOT NULL);
+                 INSERT INTO envelopes VALUES (1,'v1','r1','d',1,0,x'00',5);",
+            )
+            .unwrap();
+        }
+        let conn = open_db(&path).unwrap();
+        assert_eq!(store::list_vaults(&conn).unwrap().len(), 1);
+        store::create_token(&conn, "v1", "").unwrap();
+        drop(conn);
+        let conn = open_db(&path).unwrap(); // idempotent
+        assert_eq!(store::active_token_count(&conn).unwrap(), 1);
     }
 
     #[test]

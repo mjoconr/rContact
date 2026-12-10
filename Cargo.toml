@@ -47,6 +47,7 @@ csv = "1"
 clap = { version = "4", features = ["derive", "env"] }
 rpassword = "7"
 tempfile = "3"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [profile.release]
 lto = true
