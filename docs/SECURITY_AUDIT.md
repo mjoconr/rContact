@@ -1,7 +1,7 @@
 # rContact v0.1.0 — internal code & security review
 
 Scope: `crates/rcontact-core`, `crates/rcontact-import`,
-`crates/rcontact-sync-server`, `apps/rcontact-app` (Tauri backend + React UI).
+`apps/rcontact-app` (Tauri backend + React UI).
 This is an internal review, **not** an independent third-party audit.
 
 ## Automated checks

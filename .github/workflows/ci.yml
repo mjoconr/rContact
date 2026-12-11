@@ -12,7 +12,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Pure-Rust crates (core, importer, sync server) on all three desktop OSes.
+  # Pure-Rust crates (core, importer) on all three desktop OSes.
   crates:
     name: Rust crates (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -1,4 +1,5 @@
-//! Offline-first sync with `rcontact-sync-server`.
+//! Offline-first sync with the self-hosted sync server
+//! ([rVaultSync](https://github.com/mjoconr/rVaultSync), `rvault-sync-server`).
 //!
 //! The server only ever sees [`Envelope`]s: record UUID, timestamp, device id,
 //! deleted flag and an opaque XChaCha20-Poly1305 ciphertext. The master

@@ -4,10 +4,12 @@ name: Release
 # workflow by hand. It builds a GitHub Release containing:
 #   * desktop installers for macOS (Apple Silicon + Intel), Windows and Linux
 #   * latest.json + signatures for the in-app auto-updater
-#   * standalone rcontact-sync-server and rcontact-import binaries + SHA256SUMS.txt
+#   * standalone rcontact-import binaries + SHA256SUMS.txt
+# The self-hosted sync server is released separately from
+# https://github.com/mjoconr/rVaultSync.
 # The release stays a draft while the jobs upload, and the final "publish" job
 # publishes it once every asset (incl. SHA256SUMS.txt) is attached, so
-# releases/latest/download/latest.json and rcontact-sync-update.sh only ever
+# releases/latest/download/latest.json only ever
 # see a complete release.
 
 on:
@@ -170,7 +172,7 @@ jobs:
 
   # Standalone command-line binaries (no GUI libraries needed).
   cli:
-    name: CLI + server (${{ matrix.target }})
+    name: CLI (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -197,7 +199,7 @@ jobs:
         with:
           key: cli-${{ matrix.target }}
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }} -p rcontact-sync-server -p rcontact-import
+        run: cargo build --release --target ${{ matrix.target }} -p rcontact-import
       - name: Package
         shell: bash
         run: |
@@ -205,14 +207,14 @@ jobs:
           mkdir -p dist-cli
           ext=""
           if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
-          # Plain binaries (used by deploy/systemd/rcontact-sync-update.sh)…
-          for bin in rcontact-sync-server rcontact-import; do
+          # Plain binaries…
+          for bin in rcontact-import; do
             cp "target/${{ matrix.target }}/release/${bin}${ext}" "dist-cli/${bin}-${{ matrix.label }}${ext}"
           done
           # …and a friendly archive with README + LICENSE.
           out="rcontact-tools-${{ env.RELEASE_TAG }}-${{ matrix.label }}"
           mkdir "$out"
-          for bin in rcontact-sync-server rcontact-import; do
+          for bin in rcontact-import; do
             cp "target/${{ matrix.target }}/release/${bin}${ext}" "$out/"
           done
           cp LICENSE README.md "$out/"
@@ -228,7 +230,7 @@ jobs:
           path: dist-cli/*
           if-no-files-found: error
 
-  # Gather every CLI/server file, write SHA256SUMS.txt and attach all of it to
+  # Gather every CLI file, write SHA256SUMS.txt and attach all of it to
   # the draft release (after the desktop job has created it).
   publish-cli:
     name: Attach CLI binaries + SHA256SUMS.txt
@@ -276,8 +278,8 @@ jobs:
             echo "| **macOS (Apple Silicon — M1/M2/M3/M4)** | [rContact_${VER}_aarch64.dmg](${BASE}/rContact_${VER}_aarch64.dmg) |"
             echo "| **macOS (Intel)** | [rContact_${VER}_x64.dmg](${BASE}/rContact_${VER}_x64.dmg) |"
             echo "| **Linux Desktop (x86_64)** | [AppImage](${BASE}/rContact_${VER}_amd64.AppImage) · [.deb](${BASE}/rContact_${VER}_amd64.deb) · [.rpm](${BASE}/rContact-${VER}-1.x86_64.rpm) |"
-            echo "| **Linux Sync Server (x86_64)** | [rcontact-sync-server-linux-x86_64](${BASE}/rcontact-sync-server-linux-x86_64) · [SHA256SUMS.txt](${BASE}/SHA256SUMS.txt) |"
-            echo "| **CLI / Server Bundles** | [rcontact-import-linux-x86_64](${BASE}/rcontact-import-linux-x86_64) · see the full **Assets** list below for the macOS/Windows server & importer tools |"
+            echo "| **CLI Bundles** | [rcontact-import-linux-x86_64](${BASE}/rcontact-import-linux-x86_64) · [SHA256SUMS.txt](${BASE}/SHA256SUMS.txt) · see the full **Assets** list below for the macOS/Windows importer tools |"
+            echo "| **Self-hosted Sync Server** | [rVaultSync releases](https://github.com/mjoconr/rVaultSync/releases) (\`rvault-sync-server\`) |"
             echo
             echo "> **Note:** macOS installers are signed and notarized by Apple. Windows installers are currently unsigned, so Windows SmartScreen will show a first-run warning. In-app auto-updates are cryptographically verified via the release signing key."
             echo
@@ -286,7 +288,7 @@ jobs:
             echo "- **Encrypted vaults:** contacts, notes, logins and TOTP codes stored in locally encrypted vaults."
             echo "- **METZ Phones Pro \`.MDB\` import:** bring your existing database across."
             echo "- **Password generator + TOTP 2FA:** generate strong passwords and keep one-time codes with your logins."
-            echo "- **Zero-knowledge self-hosted sync:** optional \`rcontact-sync-server\` you host yourself; it only ever stores encrypted data."
+            echo "- **Zero-knowledge self-hosted sync:** optional [rVaultSync](https://github.com/mjoconr/rVaultSync) server (\`rvault-sync-server\`) you host yourself; it only ever stores encrypted data."
             echo "- **Desktop auto-updater:** installed apps offer new releases automatically, verified with the release signing key."
           } > "$notes"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes"

@@ -3,16 +3,15 @@ resolver = "2"
 members = [
     "crates/rcontact-core",
     "crates/rcontact-import",
-    "crates/rcontact-sync-server",
     "crates/tauri-plugin-voice-search",
     "apps/rcontact-app/src-tauri",
 ]
 # `cargo build` / `cargo test` at the root only touch the pure-Rust crates
 # (no WebView system libraries needed). Use `--workspace` to include the app.
+# The self-hosted sync server lives in https://github.com/mjoconr/rVaultSync.
 default-members = [
     "crates/rcontact-core",
     "crates/rcontact-import",
-    "crates/rcontact-sync-server",
 ]
 
 [workspace.package]
@@ -39,17 +38,12 @@ base64 = "0.22"
 regex = "1"
 sha2 = "0.10"
 url = "2"
-subtle = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "net", "time", "signal"] }
-axum = "0.8"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 csv = "1"
 clap = { version = "4", features = ["derive", "env"] }
 rpassword = "7"
 tempfile = "3"
-ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [profile.release]
 lto = true

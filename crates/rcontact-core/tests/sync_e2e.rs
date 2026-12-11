@@ -1,24 +1,280 @@
-//! End-to-end: two devices syncing one vault through a live in-process server.
+//! End-to-end: two devices syncing one vault through a tiny in-process mock of
+//! the sync server protocol (`rvault-sync-server`, see
+//! <https://github.com/mjoconr/rVaultSync>). The real server and its own tests
+//! live in that repository; this mock only speaks enough of the wire protocol
+//! (`GET /health`, `GET /v1/vaults/{id}/pull`, `POST /v1/vaults/{id}/push`,
+//! per-vault Bearer tokens, optimistic concurrency, compaction) to exercise the
+//! client in `rcontact_core::sync` over real HTTP.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
+use base64::Engine;
 use rcontact_core::crypto::KdfParams;
 use rcontact_core::model::{Contact, CredentialEntry};
-use rcontact_core::sync::{join_vault, sync_vault, PushRequest, SyncClient};
+use rcontact_core::sync::{join_vault, sync_vault, PushRequest, StoredEnvelope, SyncClient};
 use rcontact_core::vault::SyncConfig;
 use rcontact_core::{Error, Vault};
-use rcontact_sync_server::{open_db, serve, state, AuthConfig};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const PW: &str = "family master pw";
 const TOKEN: &str = "test-token-0123456789abcdef";
+const PAGE_LEN: usize = 500;
 
-async fn start_server(db: &Path, auth: AuthConfig) -> String {
-    let conn = open_db(db).unwrap();
+#[derive(Default)]
+struct MockAuth {
+    global: Option<String>,
+    vaults: HashMap<String, String>,
+}
+
+impl MockAuth {
+    fn with_global_token(token: &str) -> Self {
+        Self {
+            global: Some(token.into()),
+            ..Self::default()
+        }
+    }
+    fn with_vault_token(vault: &str, token: &str) -> Self {
+        let mut a = Self::default();
+        a.vaults.insert(vault.into(), token.into());
+        a
+    }
+    fn allows(&self, vault: &str, token: &str) -> bool {
+        !token.is_empty()
+            && (self.global.as_deref() == Some(token)
+                || self.vaults.get(vault).map(String::as_str) == Some(token))
+    }
+}
+
+#[derive(Default)]
+struct MockDb {
+    next_seq: i64,
+    /// vault id → stored rows, ascending seq, one (latest) row per record.
+    vaults: HashMap<String, Vec<StoredEnvelope>>,
+    /// Everything the mock ever received, for the zero-knowledge check.
+    received: Vec<u8>,
+}
+
+type Shared = Arc<(MockAuth, Mutex<MockDb>)>;
+
+fn valid_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn json_response(status: u16, body: serde_json::Value) -> (u16, String) {
+    (status, body.to_string())
+}
+
+fn error(status: u16, msg: &str, latest: Option<i64>) -> (u16, String) {
+    json_response(
+        status,
+        serde_json::json!({"error": msg, "latest_seq": latest}),
+    )
+}
+
+fn handle(
+    shared: &Shared,
+    method: &str,
+    target: &str,
+    auth: Option<&str>,
+    body: &[u8],
+) -> (u16, String) {
+    let (auth_cfg, db) = (&shared.0, &shared.1);
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if method == "GET" && path == "/health" {
+        return json_response(200, serde_json::json!({"status": "ok", "service": "mock"}));
+    }
+    let Some(rest) = path.strip_prefix("/v1/vaults/") else {
+        return error(404, "not found", None);
+    };
+    let Some((vault_raw, action)) = rest.rsplit_once('/') else {
+        return error(404, "not found", None);
+    };
+    let vault = percent_decode(vault_raw);
+    if !valid_id(&vault) {
+        return error(400, "invalid vault id", None);
+    }
+    let token = auth.and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
+    if !auth_cfg.allows(&vault, token) {
+        return error(401, "unauthorized", None);
+    }
+    let mut db = db.lock().unwrap();
+    let latest = |db: &MockDb| {
+        db.vaults
+            .get(&vault)
+            .and_then(|rows| rows.iter().map(|r| r.seq).max())
+            .unwrap_or(0)
+    };
+    match (method, action) {
+        ("GET", "pull") => {
+            let since = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("since="))
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0)
+                .max(0);
+            let mut rows: Vec<StoredEnvelope> = db
+                .vaults
+                .get(&vault)
+                .map(|rows| rows.iter().filter(|r| r.seq > since).cloned().collect())
+                .unwrap_or_default();
+            rows.sort_by_key(|r| r.seq);
+            let has_more = rows.len() > PAGE_LEN;
+            rows.truncate(PAGE_LEN);
+            let latest_seq = latest(&db);
+            json_response(
+                200,
+                serde_json::json!({"envelopes": rows, "latest_seq": latest_seq, "has_more": has_more}),
+            )
+        }
+        ("POST", "push") => {
+            db.received.extend_from_slice(body);
+            let Ok(req) = serde_json::from_slice::<PushRequest>(body) else {
+                return error(400, "invalid json", None);
+            };
+            for e in &req.envelopes {
+                if !valid_id(&e.record_id) || !valid_id(&e.device_id) {
+                    return error(400, "invalid record or device id", None);
+                }
+                if base64::engine::general_purpose::STANDARD
+                    .decode(&e.ciphertext)
+                    .is_err()
+                {
+                    return error(400, "ciphertext must be base64", None);
+                }
+            }
+            let conflict = db.vaults.get(&vault).is_some_and(|rows| {
+                req.envelopes.iter().any(|e| {
+                    rows.iter()
+                        .any(|r| r.envelope.record_id == e.record_id && r.seq > req.base_seq)
+                })
+            });
+            if conflict {
+                let l = latest(&db);
+                return error(409, "record changed on server; pull and retry", Some(l));
+            }
+            for e in req.envelopes.iter() {
+                db.next_seq += 1;
+                let seq = db.next_seq;
+                let rows = db.vaults.entry(vault.clone()).or_default();
+                rows.retain(|r| r.envelope.record_id != e.record_id);
+                rows.push(StoredEnvelope {
+                    seq,
+                    envelope: e.clone(),
+                });
+            }
+            let l = latest(&db);
+            json_response(
+                200,
+                serde_json::json!({"accepted": req.envelopes.len(), "latest_seq": l}),
+            )
+        }
+        _ => error(404, "not found", None),
+    }
+}
+
+async fn serve_conn(mut sock: tokio::net::TcpStream, shared: Shared) {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 16384];
+    // Read one request (headers + Content-Length body).
+    let head_end = loop {
+        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break p + 4;
+        }
+        match sock.read(&mut tmp).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let mut req_line = lines.next().unwrap_or("").split(' ');
+    let method = req_line.next().unwrap_or("").to_string();
+    let target = req_line.next().unwrap_or("").to_string();
+    let mut len = 0usize;
+    let mut auth = None;
+    for l in lines {
+        let Some((k, v)) = l.split_once(':') else {
+            continue;
+        };
+        if k.eq_ignore_ascii_case("content-length") {
+            len = v.trim().parse().unwrap_or(0);
+        } else if k.eq_ignore_ascii_case("authorization") {
+            auth = Some(v.trim().to_string());
+        }
+    }
+    while buf.len() < head_end + len {
+        match sock.read(&mut tmp).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+    }
+    let body = buf[head_end..head_end + len].to_vec();
+    buf.drain(..head_end + len);
+    let (status, out) = handle(&shared, &method, &target, auth.as_deref(), &body);
+    let resp = format!(
+        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{out}",
+        out.len()
+    );
+    let _ = sock.write_all(resp.as_bytes()).await;
+    let _ = sock.shutdown().await;
+}
+
+struct MockServer {
+    url: String,
+    shared: Shared,
+}
+
+impl MockServer {
+    /// Raw bytes of everything clients pushed (for the zero-knowledge check).
+    fn received_bytes(&self) -> Vec<u8> {
+        let db = self.shared.1.lock().unwrap();
+        let mut out = db.received.clone();
+        for rows in db.vaults.values() {
+            out.extend(serde_json::to_vec(rows).unwrap());
+        }
+        out
+    }
+}
+
+async fn start_server(auth: MockAuth) -> MockServer {
+    let shared: Shared = Arc::new((auth, Mutex::new(MockDb::default())));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(serve(listener, state(conn, auth)));
-    format!("http://{addr}")
+    let s = Arc::clone(&shared);
+    tokio::spawn(async move {
+        loop {
+            let Ok((sock, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(serve_conn(sock, Arc::clone(&s)));
+        }
+    });
+    MockServer {
+        url: format!("http://{addr}"),
+        shared,
+    }
 }
 
 fn snapshot(v: &Vault) -> BTreeMap<String, Contact> {
@@ -32,8 +288,8 @@ fn find(v: &Vault, pred: impl Fn(&Contact) -> bool) -> Vec<&Contact> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_devices_converge_zero_knowledge() {
     let dir = tempfile::tempdir().unwrap();
-    let server_db = dir.path().join("server.sqlite");
-    let url = start_server(&server_db, AuthConfig::default().with_global_token(TOKEN)).await;
+    let server = start_server(MockAuth::with_global_token(TOKEN)).await;
+    let url = server.url.clone();
     let cfg = SyncConfig {
         server_url: url.clone(),
         token: TOKEN.into(),
@@ -160,10 +416,7 @@ async fn two_devices_converge_zero_knowledge() {
     }
 
     // ---------------- Zero-knowledge: server storage holds only ciphertext
-    let mut server_bytes = std::fs::read(&server_db).unwrap();
-    if let Ok(wal) = std::fs::read(dir.path().join("server.sqlite-wal")) {
-        server_bytes.extend(wal);
-    }
+    let server_bytes = server.received_bytes();
     let hay = String::from_utf8_lossy(&server_bytes).to_lowercase();
     for needle in [
         "rowan",
@@ -202,12 +455,13 @@ async fn two_devices_converge_zero_knowledge() {
 
 #[tokio::test]
 async fn auth_and_concurrency_checks() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = start_server(
-        &dir.path().join("s.sqlite"),
-        AuthConfig::default().with_vault_token("vault-one", "vault-one-token-123456"),
-    )
+    let _dir = tempfile::tempdir().unwrap();
+    let server = start_server(MockAuth::with_vault_token(
+        "vault-one",
+        "vault-one-token-123456",
+    ))
     .await;
+    let url = server.url.clone();
     let http = reqwest::Client::new();
     assert_eq!(
         http.get(format!("{url}/health"))
@@ -312,104 +566,6 @@ async fn auth_and_concurrency_checks() {
     assert_eq!(page.envelopes[0].envelope.ciphertext, "BBBB");
 }
 
-#[test]
-fn token_spec_parsing() {
-    assert!(AuthConfig::default().parse_vault_tokens("a=short").is_err());
-    assert!(AuthConfig::default()
-        .parse_vault_tokens("noequals")
-        .is_err());
-    let a = AuthConfig::default()
-        .parse_vault_tokens("v1=0123456789abcdef, v2=fedcba9876543210")
-        .unwrap();
-    assert!(!a.is_empty());
-}
-
-#[tokio::test]
-async fn request_limits_and_db_permissions() {
-    use rcontact_sync_server::{MAX_BODY, MAX_CIPHERTEXT, MAX_ENVELOPES_PER_PUSH};
-    let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("s.sqlite");
-    let url = start_server(&db, AuthConfig::default().with_global_token(TOKEN)).await;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&db).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "server database must be owner-only");
-    }
-    let http = reqwest::Client::new();
-    let push_url = format!("{url}/v1/vaults/vault-x/push");
-    let env = |ct: String| rcontact_core::sync::Envelope {
-        record_id: "rec-1".into(),
-        device_id: "dev-1".into(),
-        updated_at: 1,
-        deleted: false,
-        ciphertext: ct,
-    };
-    use base64::Engine;
-    let b64 = |n: usize| base64::engine::general_purpose::STANDARD.encode(vec![0u8; n]);
-
-    // One record over MAX_CIPHERTEXT → 413.
-    let r = http
-        .post(&push_url)
-        .bearer_auth(TOKEN)
-        .json(&PushRequest {
-            base_seq: 0,
-            envelopes: vec![env(b64(MAX_CIPHERTEXT + 1))],
-        })
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 413);
-
-    // Too many envelopes → 413.
-    let many = (0..=MAX_ENVELOPES_PER_PUSH)
-        .map(|_| env("AA==".into()))
-        .collect();
-    let r = http
-        .post(&push_url)
-        .bearer_auth(TOKEN)
-        .json(&PushRequest {
-            base_seq: 0,
-            envelopes: many,
-        })
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 413);
-
-    // Whole body over MAX_BODY → rejected by the body limit before parsing.
-    let huge = vec![b' '; MAX_BODY + 1];
-    let r = http
-        .post(&push_url)
-        .bearer_auth(TOKEN)
-        .header("content-type", "application/json")
-        .body(huge)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 413);
-
-    // Errors never leak internals: only the fixed JSON message.
-    let r = http
-        .get(format!("{url}/v1/vaults/{}/pull", "a".repeat(200)))
-        .bearer_auth(TOKEN)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 400);
-    let body = r.text().await.unwrap();
-    assert!(!body.contains("sqlite") && !body.contains('/'), "{body}");
-
-    // A negative `since` is treated as 0, not an error.
-    let r = http
-        .get(format!("{url}/v1/vaults/vault-x/pull?since=-5"))
-        .bearer_auth(TOKEN)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 200);
-}
-
 /// Brand-new phone: the only inputs are the scanned setup code and the master
 /// password — no URL / vault id / token typing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -417,11 +573,7 @@ async fn new_device_onboards_from_pairing_code() {
     use rcontact_core::pairing::PairingPayload;
 
     let dir = tempfile::tempdir().unwrap();
-    let url = start_server(
-        &dir.path().join("server.sqlite"),
-        AuthConfig::default().with_global_token(TOKEN),
-    )
-    .await;
+    let url = start_server(MockAuth::with_global_token(TOKEN)).await.url;
     let cfg = SyncConfig {
         server_url: url,
         token: TOKEN.into(),

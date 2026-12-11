@@ -20,7 +20,6 @@ sync between your devices.
 - [Everyday features](#everyday-features)
 - [Using sync between devices](#using-sync-between-devices)
 - [Self-hosting the sync server](#self-hosting-the-sync-server)
-- [Proxmox LXC deployment with automatic updates](#proxmox-lxc-deployment-with-automatic-updates)
 - [Building from source](#building-from-source)
 - [Releasing (maintainers)](#releasing-maintainers)
 - [Project layout](#project-layout)
@@ -313,167 +312,31 @@ a password is never silently dropped.
 
 ## Self-hosting the sync server
 
-`rcontact-sync-server` is a single small binary (Axum + SQLite). It stores only
-encrypted envelopes, so even a compromised server cannot read your data. It
-must be served over **HTTPS** — the app refuses plain `http://` except for
-`localhost`, private LAN IP addresses (`10.x`, `172.16–31.x`, `192.168.x`,
-IPv6 `fd…`), `*.local` names and Tailscale (`100.64–127.x`) addresses. Host
-names that merely *start* with those numbers are rejected, as are URLs with a
-`user:password@` part. The server limits a push to 64 MiB / 50 000 records
-(4 MiB per record) and keeps its database file owner-only (`0600`).
+The sync server now lives in its own repository:
+**[rVaultSync](https://github.com/mjoconr/rVaultSync)** (`rvault-sync-server`),
+one tiny, app-agnostic, zero-knowledge sync server (Axum + SQLite) that serves
+rContact and other vault apps. It is a drop-in replacement for the old
+`rcontact-sync-server`: same wire protocol, same database and same per-vault
+tokens, so existing synced vaults keep working unchanged.
 
-### What you need
+`rvault-sync-server` stores only encrypted envelopes, so even a compromised
+server cannot read your data. It must be served over **HTTPS** — the app
+refuses plain `http://` except for `localhost`, private LAN IP addresses
+(`10.x`, `172.16–31.x`, `192.168.x`, IPv6 `fd…`), `*.local` names and
+Tailscale (`100.64–127.x`) addresses. Host names that merely *start* with
+those numbers are rejected, as are URLs with a `user:password@` part.
 
-- A small Linux VM or VPS (1 vCPU / 512 MB RAM is plenty; any x86_64 or arm64 box).
-- A DNS name pointing at it, e.g. `sync.example.com`, with ports 80 and 443 open.
-- [Caddy](https://caddyserver.com/docs/install) for automatic HTTPS.
+For installation, the hardened systemd unit, HTTPS with Caddy, managing vaults
+and per-vault tokens over SSH, backups, Proxmox LXC deployment and the
+checksum-verifying automatic updater, follow the
+[rVaultSync README](https://github.com/mjoconr/rVaultSync#readme). Prebuilt
+Linux x86_64 and arm64 binaries are on the
+[rVaultSync Releases page](https://github.com/mjoconr/rVaultSync/releases).
 
-### 1. Install the binary
-
-Download `rcontact-tools-vX.Y.Z-linux-x86_64.tar.gz` (or the plain
-`rcontact-sync-server-linux-x86_64` binary — checksums are in `SHA256SUMS.txt`)
-from the Releases page, or `cargo build --release -p rcontact-sync-server`, then:
-
-```bash
-tar xzf rcontact-tools-*-linux-x86_64.tar.gz
-sudo install -m 0755 rcontact-tools-*/rcontact-sync-server /usr/local/bin/
-sudo useradd --system --home /var/lib/rcontact --create-home --shell /usr/sbin/nologin rcontact
-sudo install -d -m 0750 -o rcontact -g rcontact /var/lib/rcontact
-sudo install -d -m 0750 /etc/rcontact
-```
-
-### 2. Configure
-
-```bash
-sudo tee /etc/rcontact/sync.env >/dev/null <<EOF
-RCONTACT_SYNC_DB=/var/lib/rcontact/sync.sqlite
-RCONTACT_SYNC_BIND=127.0.0.1:8787
-EOF
-sudo chmod 600 /etc/rcontact/sync.env
-```
-
-Every request needs a Bearer token that is valid **for that vault**. Tokens are
-issued over SSH with the server's own admin commands ([step 5](#5-manage-vaults-and-tokens-over-ssh))
-and stored in the server database only as SHA-256 digests.
-
-Legacy / fallback: tokens can still be put in `sync.env` — per vault with
-`RCONTACT_SYNC_TOKENS=<vault_id_1>=$(openssl rand -hex 32),<vault_id_2>=…`, or
-one token for every vault with `RCONTACT_SYNC_TOKEN=$(openssl rand -hex 32)`
-(at least 16 characters). Env tokens need a service restart to change; database
-tokens don't. Both kinds work side by side.
-
-### 3. systemd service
-
-A hardened unit file is in [`deploy/systemd/rcontact-sync-server.service`](deploy/systemd/rcontact-sync-server.service)
-(dedicated `rcontact` user, `ProtectSystem=strict`, writes only to `/var/lib/rcontact`,
-reads its settings from `/etc/rcontact/sync.env`):
-
-```bash
-sudo install -m 0644 deploy/systemd/rcontact-sync-server.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now rcontact-sync-server
-curl -s http://127.0.0.1:8787/health          # → {"status":"ok",...}
-journalctl -u rcontact-sync-server -f
-```
-
-### 4. HTTPS with Caddy
-
-`/etc/caddy/Caddyfile` (also in [`deploy/systemd/Caddyfile`](deploy/systemd/Caddyfile)):
-
-```
-sync.example.com {
-    reverse_proxy 127.0.0.1:8787
-}
-```
-
-```bash
-sudo systemctl reload caddy
-curl -s https://sync.example.com/health
-```
-
-Caddy obtains and renews the Let's Encrypt certificate automatically. In the
-app, use `https://sync.example.com` as the server address.
-
-### 5. Manage vaults and tokens over SSH
-
-There is **no web admin interface** — administration only happens in a shell on
-the server (SSH / `pct enter`). Run the admin commands as the service user so
-the database keeps its `0600` `rcontact` ownership. They find the database via
-`--db`, `RCONTACT_SYNC_DB`, `/etc/rcontact/sync.env` (when readable) or
-`/var/lib/rcontact/sync.sqlite`, and refuse to create a new one (start the
-service once first). Every change applies to the **running** server's next
-request — no restart needed.
-
-```bash
-# Interactive terminal UI: vaults (records, size, last sync, tokens) and their tokens.
-#   n new token · a new vault+token · r rotate · x revoke · d delete vault · R refresh · q quit
-sudo -u rcontact rcontact-sync-server admin
-
-# Issue a token for a vault (Vault ID: in the app under Settings → Sync).
-# The token is printed ONCE on stdout — copy it into the app.
-sudo -u rcontact rcontact-sync-server token create <vault_id> --label "Laptop"
-
-sudo -u rcontact rcontact-sync-server token list [--vault <vault_id>]
-sudo -u rcontact rcontact-sync-server token rotate <vault_id>   # revoke all + issue a new one
-sudo -u rcontact rcontact-sync-server token revoke <token_id>   # ids from `token list`
-
-sudo -u rcontact rcontact-sync-server vault list
-sudo -u rcontact rcontact-sync-server vault delete <vault_id> --yes   # records + tokens
-```
-
-A token only ever unlocks the vault it was issued for. Vault contents stay
-encrypted with the vault's master password — the server never sees them.
-
-### API
-
-`GET /health`, `GET /v1/vaults/{vault_id}/pull?since={seq}`,
-`POST /v1/vaults/{vault_id}/push` (Bearer token). The server keeps only the
-latest encrypted version of each record and rejects stale pushes (HTTP 409) so
-clients pull, merge and retry.
-
-### Backups & upgrades
-
-Back up `/var/lib/rcontact/sync.sqlite` (it is encrypted data). To upgrade by
-hand, replace `/usr/local/bin/rcontact-sync-server` and run
-`sudo systemctl restart rcontact-sync-server` — or let the
-[automatic updater](#proxmox-lxc-deployment-with-automatic-updates) do it.
-
-## Proxmox LXC deployment with automatic updates
-
-The sync server is tiny, so an unprivileged Proxmox LXC container is ideal.
-
-1. **Create the container** (Proxmox UI → *Create CT*): Debian 12 template,
-   *Unprivileged container* ticked, 1 core, 512 MB RAM, 4 GB disk, a static IP
-   or DHCP reservation. No special features (nesting etc.) are needed.
-2. **Inside the container** (`pct enter <id>`):
-   ```bash
-   apt update && apt install -y curl ca-certificates jq caddy
-   ```
-   then fetch the `deploy/systemd/` files (`git clone https://github.com/mjoconr/rContact.git`
-   or download them from GitHub) and follow [steps 1–5 above](#1-install-the-binary) to install the binary,
-   config, the systemd unit and the Caddyfile, then issue per-vault tokens. (If the container is only reached
-   over Tailscale or your LAN you can skip Caddy — the app accepts plain `http://`
-   for `localhost`, LAN and Tailscale `100.64–127.x` addresses.)
-3. **Turn on automatic updates** — a daily timer checks
-   `https://api.github.com/repos/mjoconr/rContact/releases/latest`, downloads
-   `rcontact-sync-server-linux-x86_64` and `SHA256SUMS.txt`, verifies the
-   checksum, swaps the binary atomically, restarts the service and checks
-   `http://127.0.0.1:8787/health`. **If the health check fails it automatically
-   rolls back** to the previous binary.
-   ```bash
-   sudo install -m 0755 deploy/systemd/rcontact-sync-update.sh /usr/local/sbin/
-   sudo install -m 0644 deploy/systemd/rcontact-sync-update.service \
-                        deploy/systemd/rcontact-sync-update.timer /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now rcontact-sync-update.timer
-
-   sudo /usr/local/sbin/rcontact-sync-update.sh --dry-run   # check without installing
-   sudo systemctl start rcontact-sync-update.service        # update now
-   journalctl -u rcontact-sync-update                       # what happened
-   ```
-   The timer runs daily with a random delay of up to 2 hours. It only installs
-   published (non-draft) releases. Take a Proxmox snapshot or back up
-   `/var/lib/rcontact` before major version jumps.
+**API.** `GET /health`, `GET /v1/vaults/{vault_id}/pull?since={seq}`,
+`POST /v1/vaults/{vault_id}/push` (per-vault Bearer token). The server keeps
+only the latest encrypted version of each record and rejects stale pushes
+(HTTP 409) so clients pull, merge and retry.
 
 ## Building from source
 
@@ -487,12 +350,12 @@ Common requirements:
 git clone https://github.com/mjoconr/rContact.git
 cd rContact
 
-cargo test                                   # core + importer + sync server (no GUI libraries needed)
+cargo test                                   # core + importer (no GUI libraries needed)
 cd apps/rcontact-app && npm ci && npm run build && cd ../..
 cargo test --workspace                       # also builds/tests the Tauri backend
 ```
 
-`cargo build` / `cargo test` at the repo root only touch the three pure-Rust
+`cargo build` / `cargo test` at the repo root only touch the two pure-Rust
 crates; add `--workspace` to include the desktop app.
 
 ### macOS
@@ -572,7 +435,8 @@ npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`) for macOS
 (Apple Silicon + Intel), Windows and Linux, together with standalone
-`rcontact-sync-server` and `rcontact-import` binaries.
+`rcontact-import` binaries. (The sync server `rvault-sync-server` is released
+separately from [rVaultSync](https://github.com/mjoconr/rVaultSync).)
 
 ### One-time: create the updater signing key
 
@@ -611,7 +475,7 @@ Without the secret the workflow still builds installers, just without
    git push origin main v0.2.0
    ```
    (or run the **Release** workflow by hand from the *Actions* tab and enter the tag).
-3. The workflow builds the installers, `latest.json` and the CLI/server
+3. The workflow builds the installers, `latest.json` and the CLI
    binaries into a draft release and publishes it automatically once every
    asset (including `SHA256SUMS.txt`) is attached.
    Running apps find the update through
@@ -621,14 +485,12 @@ Without the secret the workflow still builds installers, just without
 
 ```
 rContact/
-├── Cargo.toml                    # workspace (default members = the 3 crates)
+├── Cargo.toml                    # workspace (default members = the 2 crates)
 ├── LICENSE
 ├── .github/workflows/            # ci.yml, release.yml
-├── deploy/systemd/               # sync-server unit, Caddyfile, verified auto-updater + timer
 ├── crates/
 │   ├── rcontact-core/            # models, crypto, vault, search, note scanner, merge, sync, generator, TOTP
-│   ├── rcontact-import/          # METZPHO v800 importer + `rcontact-import` CLI
-│   └── rcontact-sync-server/     # `rcontact-sync-server` (Axum + SQLite)
+│   └── rcontact-import/          # METZPHO v800 importer + `rcontact-import` CLI
 └── apps/rcontact-app/            # Tauri 2 app
     ├── src/                      # React + TypeScript UI (runs in a plain browser with demo data)
     └── src-tauri/                # Rust backend (Tauri commands → rcontact-core / rcontact-import)

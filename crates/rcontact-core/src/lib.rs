@@ -9,7 +9,7 @@
 //! * [`pairing`]  – "scan this QR code" setup payload for adding a device to a synced vault
 //! * [`password`] – random-password and passphrase generator
 //! * [`totp`]    – RFC 6238 two-factor codes
-//! * [`sync`]    – wire types + offline-first sync client for `rcontact-sync-server`
+//! * [`sync`]    – wire types + offline-first sync client for the rVaultSync server
 
 pub mod crypto;
 pub mod error;
