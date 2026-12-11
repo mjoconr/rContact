@@ -72,16 +72,16 @@ export function PairDeviceDialog(props: { onClose: () => void; notify: (msg: str
 }
 
 /** Full-screen camera view: the web view is made see-through (see `html.scanning` in styles.css). */
-function ScanOverlay(props: { onCancel: () => void }) {
+export function ScanOverlay(props: { onCancel: () => void; title?: string; sub?: string }) {
   useEffect(() => {
     document.documentElement.classList.add("scanning");
     return () => document.documentElement.classList.remove("scanning");
   }, []);
   return createPortal(
-    <div className="scan-overlay" role="dialog" aria-label="Scan setup QR code">
+    <div className="scan-overlay" role="dialog" aria-label="Scan QR code">
       <div className="scan-top">
-        <p>Point the camera at the QR code shown on your computer.</p>
-        <p className="scan-sub">Settings → Sync → Pair iPhone (QR Code)</p>
+        <p>{props.title ?? "Point the camera at the QR code shown on your computer."}</p>
+        <p className="scan-sub">{props.sub ?? "Settings → Sync → Pair iPhone (QR Code)"}</p>
       </div>
       <div className="scan-frame" aria-hidden="true" />
       <div className="scan-bottom">

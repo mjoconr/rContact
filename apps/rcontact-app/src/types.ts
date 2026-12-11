@@ -198,6 +198,16 @@ export interface PairingPreview {
   vault_name: string;
 }
 
+/** Result of "Use an Invite Code" (the token is never sent back to the UI). */
+export interface InviteOutcome {
+  invite: { server_url: string; vault_id: string; label: string | null };
+  /** The vault as it is now (new vault id, sync on). */
+  vault: VaultInfo;
+  /** First sync; null when it failed (see sync_error). */
+  report: SyncReport | null;
+  sync_error: string | null;
+}
+
 export interface SyncReport {
   pulled: number;
   pushed: number;

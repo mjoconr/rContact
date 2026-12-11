@@ -298,6 +298,15 @@ Sync is optional. Without it, everything stays on the device.
    done. (The manual way still works: **Add a synced vault by typing the
    details…** with the server, token and **Vault ID**.)
 
+**Invite codes (one step, for someone else's vault).** A sync-server admin can mint
+an invite code (`rvault-invite:v1:…`: server address, vault id and token — never a
+password). The new user installs rContact, creates a vault with their own master
+password, imports their contacts, then opens **⚙ Settings → Sync → Use an Invite
+Code**, pastes the code (or taps **Scan QR** on iPhone) and presses **Connect &
+Sync**. The vault takes the invite's vault id, re-locks its contents under it
+(that is why the master password is asked once more) and pushes everything. Only
+a vault that has never synced can adopt an invite.
+
 Once sync is set up, rContact syncs **automatically**: shortly after unlocking,
 a few seconds after you save or delete a contact, and every 5 minutes while the
 vault is open. Background syncs never pop up errors — the toolbar just shows

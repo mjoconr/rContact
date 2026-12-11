@@ -252,3 +252,38 @@ fn existing_file_not_overwritten() {
         Err(Error::AlreadyExists(_))
     ));
 }
+
+#[test]
+fn adopt_invite_refused_when_vault_has_already_synced() {
+    use base64::Engine;
+    use rcontact_core::sync::{parse_sync_invite, INVITE_PREFIX};
+    let dir = tempfile::tempdir().unwrap();
+    let mut v = Vault::create_with_kdf(
+        dir.path().join("a.vault"),
+        "A",
+        PW,
+        KdfParams::insecure_for_tests(),
+    )
+    .unwrap();
+    let code = format!(
+        "{INVITE_PREFIX}{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            serde_json::json!({
+                "v": 1, "url": "https://sync.example.com",
+                "vault_id": "550e8400-e29b-41d4-a716-446655440000",
+                "token": "tok-0123456789abcdef"
+            })
+            .to_string()
+        )
+    );
+    let invite = parse_sync_invite(&code).unwrap();
+    let id = v.vault_id().to_string();
+    // A vault that has pulled from a server before (no stored config) is refused too.
+    v.set_last_seq(5).unwrap();
+    assert!(matches!(
+        v.adopt_sync_invite(&invite, PW),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(v.vault_id(), id);
+    assert!(v.sync_config().unwrap().is_none());
+}

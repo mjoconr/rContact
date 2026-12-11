@@ -23,7 +23,7 @@ use crate::merge::{self, Version};
 use crate::model::*;
 use crate::scanner::{self, CredentialSuggestion, NoteScan};
 use crate::search::{ContactSummary, SearchIndex};
-use crate::sync::Envelope;
+use crate::sync::{sanitize_sync_token, valid_vault_id, validate_server_url, Envelope, SyncInvite};
 use crate::{now_ms, Error, Result};
 
 const FORMAT: i64 = 1;
@@ -941,6 +941,119 @@ impl Vault {
         )?;
         self.bundle = bundle;
         self.del_local("keyring_pushed")?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ invite adoption
+
+    /// Adopt a server-minted sync invite on a vault that has **never been
+    /// synced**: the vault takes the invite's `vault_id`, stores the server URL
+    /// and token, and queues every record (contacts, trash, tombstones, vault
+    /// metadata) plus the key bundle for the very first push.
+    ///
+    /// `vault_id` is bound into the key bundle, every record ciphertext, every
+    /// tombstone and the stored sync settings as AEAD associated data, so a
+    /// plain header update would make the vault unreadable. Adoption therefore
+    /// re-seals everything under the new id inside **one SQLite transaction**
+    /// (all-or-nothing) and needs the master password to re-wrap the data key.
+    /// A second device that joins the new `vault_id` with the same password
+    /// then decrypts everything exactly like any other synced vault.
+    ///
+    /// Refuses when sync is already configured or has run, so an active synced
+    /// vault is never silently re-homed.
+    pub fn adopt_sync_invite(&mut self, invite: &SyncInvite, password: &str) -> Result<()> {
+        if self.sync_config()?.is_some() || self.last_seq()? > 0 {
+            return Err(Error::Invalid(
+                "This vault is already connected to a sync server. Disconnect it first, or create a new vault to use this invite.".into(),
+            ));
+        }
+        let cfg = invite.sync_config();
+        validate_server_url(&cfg.server_url)?;
+        let token = sanitize_sync_token(&cfg.token)?;
+        if !valid_vault_id(&invite.vault_id) {
+            return Err(Error::Invalid("invalid vault id".into()));
+        }
+        // The password must really be this vault's (it re-wraps the data key).
+        let k = self.bundle.unlock(password)?;
+        if k.as_bytes() != self.key.as_bytes() {
+            return Err(Error::WrongPassword);
+        }
+        let old_id = self.vault_id.clone();
+        let new_id = invite.vault_id.clone();
+
+        // Re-seal everything in memory first, so a failure changes nothing.
+        let rows: Vec<(String, bool, Vec<u8>)> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT record_id, deleted, ciphertext FROM records")?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?)))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        let mut resealed: Vec<(String, Vec<u8>)> = Vec::with_capacity(rows.len());
+        for (id, deleted, ct) in rows {
+            let new_ct = if deleted {
+                if !crypto::verify_tombstone(&self.key, &old_id, &id, &ct) {
+                    return Err(Error::Invalid(format!(
+                        "record {id} failed verification; refusing to re-home this vault"
+                    )));
+                }
+                crypto::seal_tombstone(&self.key, &new_id, &id)?
+            } else {
+                let plain = crypto::decrypt(&self.key, &ct, &crypto::record_aad(&old_id, &id))?;
+                crypto::encrypt(&self.key, &plain, &crypto::record_aad(&new_id, &id))?
+            };
+            resealed.push((id, new_ct));
+        }
+        let bundle = KeyBundle::create(
+            &new_id,
+            password,
+            KdfParams::with_cost(
+                self.bundle.kdf.m_cost,
+                self.bundle.kdf.t_cost,
+                self.bundle.kdf.p_cost,
+            ),
+            &self.key,
+        )?;
+        let cfg_plain = Zeroizing::new(serde_json::to_vec(&SyncConfig {
+            server_url: cfg.server_url,
+            token,
+        })?);
+        let cfg_ct = crypto::encrypt(
+            &self.key,
+            &cfg_plain,
+            &crypto::record_aad(&new_id, "__sync_config__"),
+        )?;
+        let bundle_json = serde_json::to_string(&bundle)?;
+
+        self.conn.execute_batch("BEGIN")?;
+        let res = (|| -> Result<()> {
+            for (id, ct) in &resealed {
+                // base = NULL, dirty = 1: the first sync pushes every record.
+                self.conn.execute(
+                    "UPDATE records SET ciphertext = ?1, base = NULL, dirty = 1 WHERE record_id = ?2",
+                    params![ct, id],
+                )?;
+            }
+            self.conn.execute(
+                "UPDATE header SET vault_id = ?1, keybundle = ?2 WHERE id = 1",
+                params![new_id, bundle_json],
+            )?;
+            self.conn.execute(
+                "DELETE FROM local_state WHERE key IN ('last_seq', 'keyring_pushed', 'remote_keybundle')",
+                [],
+            )?;
+            self.set_local("sync_config", &cfg_ct)
+        })();
+        match res {
+            Ok(()) => self.conn.execute_batch("COMMIT")?,
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        }
+        self.vault_id = new_id;
+        self.bundle = bundle;
         Ok(())
     }
 

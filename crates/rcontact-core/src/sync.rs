@@ -382,6 +382,119 @@ async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
     })
 }
 
+// ------------------------------------------------------------------ invite codes
+
+/// Prefix of a one-step invite code (`rvault-invite:v1:<base64url JSON>`).
+pub const INVITE_PREFIX: &str = "rvault-invite:v1:";
+const MAX_INVITE_CHARS: usize = 4096;
+const MAX_LABEL_CHARS: usize = 100;
+
+#[derive(Deserialize)]
+struct InviteWire {
+    v: u32,
+    url: String,
+    vault_id: String,
+    token: String,
+    #[serde(default)]
+    app: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+/// A parsed, validated invite from a rVaultSync server admin: the server URL,
+/// the server-minted vault id and the token for that vault.
+/// Contains a secret token — never log it.
+#[derive(Clone, PartialEq, Eq, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
+pub struct SyncInvite {
+    pub server_url: String,
+    pub vault_id: String,
+    pub token: String,
+    /// Optional friendly name from the admin (e.g. "Brother").
+    pub label: Option<String>,
+}
+
+impl std::fmt::Debug for SyncInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncInvite")
+            .field("server_url", &self.server_url)
+            .field("vault_id", &self.vault_id)
+            .field("token", &"<redacted>")
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+impl SyncInvite {
+    /// The sync settings this invite stands for.
+    pub fn sync_config(&self) -> SyncConfig {
+        SyncConfig {
+            server_url: self.server_url.clone(),
+            token: self.token.clone(),
+        }
+    }
+}
+
+/// Parse and strictly validate an invite code. Surrounding whitespace and any
+/// line-wrapping inside the code (chat apps, terminals) are ignored.
+pub fn parse_sync_invite(raw: &str) -> Result<SyncInvite> {
+    use base64::Engine;
+    let bad = |m: &str| Error::Invalid(m.into());
+    let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.is_empty() {
+        return Err(bad("no invite code entered"));
+    }
+    if compact.len() > MAX_INVITE_CHARS {
+        return Err(bad("that invite code is too long"));
+    }
+    let Some(body) = compact.strip_prefix(INVITE_PREFIX) else {
+        return Err(bad(
+            "that isn't an invite code (it should start with rvault-invite:v1:)",
+        ));
+    };
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(body.trim_end_matches('='))
+        .map_err(|_| bad("that invite code is damaged — copy it again in full"))?;
+    let wire: InviteWire = serde_json::from_slice(&bytes)
+        .map_err(|_| bad("that invite code is damaged — copy it again in full"))?;
+    if wire.v != 1 {
+        return Err(bad(
+            "this invite uses a newer format — update rContact and try again",
+        ));
+    }
+    if let Some(app) = wire.app.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        if !app.eq_ignore_ascii_case("rcontact") {
+            let shown: String = app.chars().filter(|c| !c.is_control()).take(40).collect();
+            return Err(Error::Invalid(format!(
+                "This invite is for {shown}, not rContact."
+            )));
+        }
+    }
+    let server_url = wire.url.trim().trim_end_matches('/').to_string();
+    validate_server_url(&server_url)?;
+    let vault_id = wire.vault_id.trim().to_string();
+    if !valid_vault_id(&vault_id) {
+        return Err(bad("the invite has an invalid vault id"));
+    }
+    let token = sanitize_sync_token(&wire.token)?;
+    let label = wire
+        .label
+        .map(|l| {
+            l.chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_LABEL_CHARS)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+        .filter(|l| !l.is_empty());
+    Ok(SyncInvite {
+        server_url,
+        vault_id,
+        token,
+        label,
+    })
+}
+
 /// Pull → merge → push, retrying on optimistic-concurrency conflicts.
 pub async fn sync_vault(vault: &mut Vault, client: &SyncClient) -> Result<SyncReport> {
     let vault_id = vault.vault_id().to_string();
@@ -471,6 +584,125 @@ mod tests {
     use super::*;
 
     const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn invite_code(json: serde_json::Value) -> String {
+        use base64::Engine;
+        format!(
+            "{INVITE_PREFIX}{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.to_string())
+        )
+    }
+
+    fn good_invite() -> serde_json::Value {
+        serde_json::json!({
+            "v": 1,
+            "url": "https://sync.example.com/",
+            "vault_id": "550e8400-e29b-41d4-a716-446655440000",
+            "token": HEX,
+            "app": "rcontact",
+            "label": "Brother"
+        })
+    }
+
+    #[test]
+    fn invite_parses_with_and_without_optional_fields() {
+        let i = parse_sync_invite(&invite_code(good_invite())).unwrap();
+        assert_eq!(i.server_url, "https://sync.example.com");
+        assert_eq!(i.vault_id, "550e8400-e29b-41d4-a716-446655440000");
+        assert_eq!(i.token, HEX);
+        assert_eq!(i.label.as_deref(), Some("Brother"));
+        assert_eq!(i.sync_config().server_url, "https://sync.example.com");
+
+        let mut j = good_invite();
+        j.as_object_mut().unwrap().remove("app");
+        j.as_object_mut().unwrap().remove("label");
+        let i = parse_sync_invite(&invite_code(j)).unwrap();
+        assert_eq!(i.label, None);
+
+        // app is matched case-insensitively
+        let mut j = good_invite();
+        j["app"] = "RContact".into();
+        assert!(parse_sync_invite(&invite_code(j)).is_ok());
+        // loopback http is fine for local development
+        let mut j = good_invite();
+        j["url"] = "http://127.0.0.1:8080".into();
+        assert!(parse_sync_invite(&invite_code(j)).is_ok());
+        let mut j = good_invite();
+        j["url"] = "http://localhost:8080/".into();
+        assert!(parse_sync_invite(&invite_code(j)).is_ok());
+    }
+
+    #[test]
+    fn invite_ignores_whitespace_and_wrapping() {
+        let code = invite_code(good_invite());
+        let wrapped = format!("  \n{}\r\n{}\n ", &code[..30], &code[30..]);
+        assert_eq!(
+            parse_sync_invite(&wrapped).unwrap(),
+            parse_sync_invite(&code).unwrap()
+        );
+    }
+
+    #[test]
+    fn invite_rejects_other_apps_with_a_friendly_message() {
+        let mut j = good_invite();
+        j["app"] = "rvaultwiki".into();
+        let e = parse_sync_invite(&invite_code(j)).unwrap_err().to_string();
+        assert!(
+            e.contains("This invite is for rvaultwiki, not rContact."),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn invite_rejects_bad_input() {
+        let mut cases: Vec<String> = vec![
+            String::new(),
+            "   ".into(),
+            "hello".into(),
+            "rvault-invite:v2:abcd".into(),
+            "rvault-invite:v1:!!!not base64!!!".into(),
+            invite_code(serde_json::json!("just a string")),
+            format!("{INVITE_PREFIX}{}", "A".repeat(5000)),
+        ];
+        // not JSON at all
+        {
+            use base64::Engine;
+            cases.push(format!(
+                "{INVITE_PREFIX}{}",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("not json")
+            ));
+        }
+        for (field, value) in [
+            ("v", serde_json::json!(2)),
+            ("url", "http://sync.example.com".into()), // plain http, not local
+            ("url", "ftp://sync.example.com".into()),
+            ("url", "https://user:pw@sync.example.com".into()),
+            ("url", "".into()),
+            ("vault_id", "".into()),
+            ("vault_id", "../etc/passwd".into()),
+            ("token", "".into()),
+            ("token", "   ".into()),
+        ] {
+            let mut j = good_invite();
+            j[field] = value;
+            cases.push(invite_code(j));
+        }
+        for missing in ["url", "vault_id", "token", "v"] {
+            let mut j = good_invite();
+            j.as_object_mut().unwrap().remove(missing);
+            cases.push(invite_code(j));
+        }
+        for c in cases {
+            let shown: String = c.chars().take(60).collect();
+            assert!(parse_sync_invite(&c).is_err(), "should reject {shown:?}");
+        }
+    }
+
+    #[test]
+    fn invite_debug_never_shows_the_token() {
+        let i = parse_sync_invite(&invite_code(good_invite())).unwrap();
+        assert!(!format!("{i:?}").contains(HEX));
+    }
 
     #[test]
     fn sanitize_token_strips_whitespace() {

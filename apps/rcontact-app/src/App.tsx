@@ -765,6 +765,21 @@ function MainWindow(props: {
             props.setVault({ ...vault, has_sync: true });
             setSyncState({ busy: false, text: "Not synced yet" });
           }}
+          onInviteApplied={async (o) => {
+            props.setVault(o.vault);
+            if (o.report) {
+              setLastSynced(Date.now());
+              setSyncOffline(false);
+              setSyncError("");
+              setSyncState({ busy: false, text: "" });
+              notify(`Connected & synced ${o.vault.contact_count} contact${o.vault.contact_count === 1 ? "" : "s"}.`);
+              await refreshList();
+            } else {
+              setSyncOffline(true);
+              setSyncError(o.sync_error ?? "");
+              setSyncState({ busy: false, text: "Offline — will retry" });
+            }
+          }}
         />
       )}
       {dialog === "share" && saved && (

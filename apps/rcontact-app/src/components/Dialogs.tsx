@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { backend, errorText } from "../api";
 import type {
   Contact,
   ImportStats,
+  InviteOutcome,
   QuickUnlockStatus,
   ShareTarget,
   SyncConfigView,
@@ -13,7 +14,7 @@ import type {
 import { Field, TokenField } from "./Field";
 import { useIsMobileApp } from "../hooks";
 import { Modal } from "./Modal";
-import { ConnectVaultDialog, PairDeviceDialog } from "./Pairing";
+import { ConnectVaultDialog, PairDeviceDialog, ScanOverlay } from "./Pairing";
 
 function PasswordPair(props: { pw: string; pw2: string; setPw: (v: string) => void; setPw2: (v: string) => void }) {
   return (
@@ -190,10 +191,100 @@ export function JoinDialog(props: { onClose: () => void; onJoined: (v: VaultInfo
   );
 }
 
+/**
+ * "Use an Invite Code": one pasted (or scanned) `rvault-invite:v1:…` code from
+ * the sync server admin connects a never-synced vault and pushes everything.
+ */
+function InviteCard(props: { onApplied: (o: InviteOutcome) => void }) {
+  const mobileApp = useIsMobileApp();
+  const [code, setCode] = useState("");
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const cancelled = useRef(false);
+  const [err, setErr] = useState("");
+  const scan = async () => {
+    setErr("");
+    cancelled.current = false;
+    setScanning(true);
+    try {
+      setCode(await backend.scanSetupQr());
+    } catch (e) {
+      if (!cancelled.current) setErr(errorText(e));
+    } finally {
+      setScanning(false);
+    }
+  };
+  const cancelScan = () => {
+    cancelled.current = true;
+    setScanning(false);
+    backend.cancelScan().catch(() => {});
+  };
+  const connect = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      const out = await backend.applySyncInvite(code.trim(), pw);
+      setCode("");
+      setPw("");
+      props.onApplied(out);
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="invite-card">
+      <h4>Use an Invite Code</h4>
+      <p className="hint">Paste an invite code from your sync server admin to connect this vault in one step.</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (code.trim() && pw && !busy) connect();
+        }}
+      >
+        <Field
+          label="Invite code"
+          value={code}
+          onChange={setCode}
+          placeholder="rvault-invite:v1:..."
+          wide
+          autoComplete="off"
+        />
+        <Field label="Master password (to connect this vault)" type="password" value={pw} onChange={setPw} autoComplete="current-password" />
+        <p className="hint">
+          Your master password never leaves this device. It is needed once to re-lock your contacts for the new sync vault.
+        </p>
+        {err && <p className="error">{err}</p>}
+        <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+          <button className="primary" type="submit" disabled={busy || !code.trim() || !pw}>
+            {busy ? "Connecting & syncing…" : "Connect & Sync"}
+          </button>
+          {mobileApp && (
+            <button type="button" onClick={scan} disabled={busy || scanning}>
+              📷 Scan QR
+            </button>
+          )}
+        </div>
+      </form>
+      {scanning && (
+        <ScanOverlay
+          onCancel={cancelScan}
+          title="Point the camera at the invite QR code."
+          sub="Your sync server admin can show you one"
+        />
+      )}
+    </div>
+  );
+}
+
 export function SettingsDialog(props: {
   vault: VaultInfo;
   onClose: () => void;
   onSaved: () => void;
+  /** The vault changed under us (an invite gave it a new vault id and turned sync on). */
+  onInviteApplied: (o: InviteOutcome) => void;
   onImport: () => void;
   onEmergencySheet: () => void;
   notify: (msg: string) => void;
@@ -202,6 +293,7 @@ export function SettingsDialog(props: {
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [msg, setMsg] = useState("");
+  const [inviteMsg, setInviteMsg] = useState("");
   const [err, setErr] = useState("");
   const [oldPw, setOldPw] = useState("");
   const [pw, setPw] = useState("");
@@ -350,6 +442,25 @@ export function SettingsDialog(props: {
       <p className="hint">
         Everything is encrypted on this device before it is sent. The server only ever stores scrambled data.
       </p>
+      {inviteMsg && <p className="ok">{inviteMsg}</p>}
+      {!props.vault.has_sync && !cfg && (
+        <>
+          <InviteCard
+            onApplied={(o) => {
+              props.onInviteApplied(o);
+              reloadSync();
+              const who = o.invite.label ? ` (${o.invite.label})` : "";
+              const n = o.vault.contact_count;
+              setInviteMsg(
+                o.report
+                  ? `Connected to ${o.invite.server_url}${who} — pushed ${o.report.pushed > 0 ? n : 0} contact${n === 1 ? "" : "s"}. Vault ID updated.`
+                  : `Connected to ${o.invite.server_url}${who}, but the first sync didn't finish: ${o.sync_error ?? "unknown error"} It will retry automatically.`,
+              );
+            }}
+          />
+          <div className="or-divider">Or configure manually</div>
+        </>
+      )}
       <Field label="Sync server address" value={url} onChange={setUrl} placeholder="https://sync.example.com" />
       <TokenField
         label={cfg?.has_token ? "Sync token (leave empty to keep current)" : "Sync token"}

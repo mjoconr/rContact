@@ -473,6 +473,9 @@ export function createMockBackend(): Backend {
     applyPairingCode: async () => {
       throw "Pairing needs the desktop app (this is the browser preview).";
     },
+    applySyncInvite: async () => {
+      throw "Invite codes need the desktop or iPhone app (this is the browser preview).";
+    },
     scanSetupQr: async () => {
       throw "Scanning needs the iPhone app — paste the setup code instead.";
     },

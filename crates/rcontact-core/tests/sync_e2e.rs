@@ -636,3 +636,140 @@ async fn new_device_onboards_from_pairing_code() {
     assert!(join_vault(&c_path, &p.vault_id, PW, &bad).await.is_err());
     assert!(!c_path.exists());
 }
+
+/// One-step invite onboarding: a brand-new, never-synced vault full of imported
+/// contacts adopts a server-minted `vault_id` + token from an invite code and
+/// pushes everything; a second device joining that id decrypts every contact.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn invite_adoption_pushes_preimported_contacts_and_second_device_joins() {
+    use rcontact_core::sync::{parse_sync_invite, INVITE_PREFIX};
+
+    let dir = tempfile::tempdir().unwrap();
+    // The server admin mints a vault id + a token that only works for that id.
+    let minted_id = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    let minted_token = "minted-token-0123456789abcdef0123";
+    let server = start_server(MockAuth::with_vault_token(minted_id, minted_token)).await;
+    let code = format!(
+        "{INVITE_PREFIX}{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            serde_json::json!({
+                "v": 1, "url": format!("{}/", server.url), "vault_id": minted_id,
+                "token": minted_token, "app": "rcontact", "label": "Brother"
+            })
+            .to_string()
+        )
+    );
+
+    // ---------------- Device A: brand-new local vault, contacts imported, never synced
+    let mut a = Vault::create_with_kdf(
+        dir.path().join("a.vault"),
+        "Brother",
+        PW,
+        KdfParams::insecure_for_tests(),
+    )
+    .unwrap();
+    let original_id = a.vault_id().to_string();
+    assert_ne!(original_id, minted_id);
+    let mut ids = Vec::new();
+    for i in 0..25 {
+        let mut c = Contact::new();
+        c.first_name = format!("Imported{i}");
+        c.last_name = "Person".into();
+        c.phone = format!("08 5555 {i:04}");
+        c.note1 = format!("secret note number {i}");
+        if i % 5 == 0 {
+            c.credentials.push(CredentialEntry::new(
+                "Site",
+                "https://x.example",
+                "user",
+                &format!("PwForContact{i}"),
+            ));
+        }
+        ids.push(a.upsert_contact(c).unwrap().id);
+    }
+    // a trashed contact and a hard-deleted one (tombstone) must travel too
+    a.trash_contact(&ids[1]).unwrap();
+    a.delete_contact(&ids[2]).unwrap();
+    // pretend a sync was never run, but vault looks "unsynced"
+    assert!(a.sync_config().unwrap().is_none());
+    assert_eq!(a.last_seq().unwrap(), 0);
+    let before = snapshot(&a);
+
+    // wrong password: nothing changes
+    let invite = parse_sync_invite(&code).unwrap();
+    assert_eq!(invite.label.as_deref(), Some("Brother"));
+    let wrong = a.adopt_sync_invite(&invite, "not the password");
+    assert!(matches!(wrong, Err(Error::WrongPassword)), "{wrong:?}");
+    assert_eq!(a.vault_id(), original_id);
+    assert!(a.sync_config().unwrap().is_none());
+
+    a.adopt_sync_invite(&invite, PW).unwrap();
+    assert_eq!(a.vault_id(), minted_id);
+    assert_eq!(Vault::peek_vault_id(a.path()).unwrap(), minted_id);
+    assert_eq!(snapshot(&a), before, "contacts unchanged in memory");
+    let cfg = a.sync_config().unwrap().expect("sync configured");
+    assert_eq!(cfg.server_url, server.url);
+    assert_eq!(cfg.token, minted_token);
+    // The adopted vault re-opens (everything re-sealed under the new id).
+    let path_a = a.path().to_path_buf();
+    drop(a);
+    let mut a = Vault::open(&path_a, PW).unwrap();
+    assert_eq!(a.vault_id(), minted_id);
+    assert_eq!(snapshot(&a), before, "contacts decrypt after re-open");
+    // Every record (25 contacts + meta + tombstone) is queued for the first push.
+    let pending = a.pending_envelopes().unwrap();
+    assert_eq!(pending.len(), a.raw_record_count().unwrap() as usize + 1);
+
+    // A second adoption is refused once sync has been configured.
+    let again = a.adopt_sync_invite(&invite, PW);
+    assert!(matches!(again, Err(Error::Invalid(_))), "{again:?}");
+
+    let client = SyncClient::from_config(&cfg).unwrap();
+    let report = sync_vault(&mut a, &client).await.unwrap();
+    assert!(report.pushed >= 27, "{report:?}");
+    assert!(a.pending_envelopes().unwrap().is_empty());
+    // A second sync is a no-op.
+    assert_eq!(sync_vault(&mut a, &client).await.unwrap().pushed, 0);
+
+    // The server never saw plaintext.
+    let wire = String::from_utf8_lossy(&server.received_bytes()).into_owned();
+    assert!(!wire.contains("Imported7") && !wire.contains("PwForContact10"));
+
+    // ---------------- Device B joins the minted vault id with the same master password
+    let b_cfg = invite.sync_config();
+    let b_path = dir.path().join("b.vault");
+    let wrong = join_vault(&b_path, &invite.vault_id, "nope", &b_cfg).await;
+    assert!(matches!(wrong, Err(Error::WrongPassword)), "{wrong:?}");
+    let (b, _r) = join_vault(&b_path, &invite.vault_id, PW, &b_cfg)
+        .await
+        .unwrap();
+    assert_eq!(b.vault_id(), minted_id);
+    assert_eq!(
+        snapshot(&b),
+        snapshot(&a),
+        "device B decrypts every pre-imported contact"
+    );
+    assert_eq!(
+        snapshot(&b).len(),
+        23,
+        "25 minus the trashed and the hard-deleted one"
+    );
+    assert_eq!(b.meta().name, "Brother");
+    assert_eq!(
+        find(&b, |c| c.first_name == "Imported10")[0].credentials[0].password,
+        "PwForContact10"
+    );
+    // the trashed contact is still in Recently Deleted on B
+    assert!(b.get_contact(&ids[1]).unwrap().deleted_at.is_some());
+    assert!(b.get_contact(&ids[2]).is_none());
+
+    // And a later edit on B reaches A.
+    let mut b = b;
+    let mut c = b.get_contact(&ids[0]).unwrap().clone();
+    c.phone = "changed on B".into();
+    b.upsert_contact(c).unwrap();
+    let bclient = SyncClient::from_config(&b.sync_config().unwrap().unwrap()).unwrap();
+    sync_vault(&mut b, &bclient).await.unwrap();
+    sync_vault(&mut a, &client).await.unwrap();
+    assert_eq!(a.get_contact(&ids[0]).unwrap().phone, "changed on B");
+}

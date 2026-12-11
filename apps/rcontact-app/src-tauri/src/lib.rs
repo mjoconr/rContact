@@ -1175,6 +1175,101 @@ async fn join_vault_from_code(
     .await
 }
 
+// ------------------------------------------------------------------ invite codes
+
+/// What an applied invite looks like to the UI (never includes the token).
+#[derive(Serialize)]
+struct AppliedInvite {
+    server_url: String,
+    vault_id: String,
+    label: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InviteOutcome {
+    invite: AppliedInvite,
+    /// The vault as it is now (new `vault_id`, sync on).
+    vault: VaultInfo,
+    /// The first sync; `None` when it failed (see `sync_error`).
+    report: Option<SyncReport>,
+    /// Set when the invite was applied but the first sync could not finish —
+    /// the vault is connected and will keep retrying.
+    sync_error: Option<String>,
+}
+
+/// One-step setup: take a `rvault-invite:v1:…` code from a sync-server admin.
+///
+/// The (never-synced) open vault adopts the invite's vault id, stores the
+/// server address + token, and immediately pushes every contact. The master
+/// password is needed because the vault id is bound into the encryption
+/// (see `Vault::adopt_sync_invite`).
+#[tauri::command]
+async fn apply_sync_invite(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    invite_code: String,
+    password: String,
+) -> CmdResult<InviteOutcome> {
+    let code = Zeroizing::new(invite_code);
+    let password = Zeroizing::new(password);
+    let invite = sync::parse_sync_invite(&code).map_err(friendly)?;
+    if password.is_empty() {
+        return Err("Type your master password to connect this vault.".into());
+    }
+    let dir = app_data(&app)?;
+    {
+        // Another vault file on this device must not already hold that id.
+        let vaults = vault_dir(&app)?;
+        let current = with_vault!(state, v => Ok::<_, String>(v.path().to_path_buf()))?;
+        if let Some(other) = local_vault_with_id(&vaults, &invite.vault_id) {
+            if other != current {
+                return Err("This invite's vault is already on this device — lock this one and unlock the other from the vault list.".into());
+            }
+        }
+    }
+    let old_id = {
+        state.touch();
+        let mut guard = state.vault.lock().await;
+        let v = guard.as_mut().ok_or("Vault is locked")?;
+        let old_id = v.vault_id().to_string();
+        v.adopt_sync_invite(&invite, &password).map_err(friendly)?;
+        old_id
+    };
+    // Keychain shortcuts were filed under the old vault id: turn them off so
+    // nothing stale is left behind (turn them on again under Security).
+    let _ = quick_unlock::clear_all(&dir, &old_id);
+    // Point the live-sync watcher at the new vault id / server.
+    live_sync::restart(&app).await;
+
+    let (vault, report, sync_error) = {
+        let _running = state.live.begin_manual();
+        let mut guard = state.vault.lock().await;
+        let v = guard.as_mut().ok_or("Vault is locked")?;
+        let result = match SyncClient::from_config(&invite.sync_config()) {
+            Ok(client) => sync::sync_vault(v, &client).await,
+            Err(e) => Err(e),
+        };
+        let vault = info(v);
+        match result {
+            Ok(r) => {
+                state.live.wake();
+                (vault, Some(r), None)
+            }
+            Err(e) => (vault, None, Some(friendly(e))),
+        }
+    };
+    Ok(InviteOutcome {
+        invite: AppliedInvite {
+            server_url: invite.server_url.clone(),
+            vault_id: invite.vault_id.clone(),
+            label: invite.label.clone(),
+        },
+        vault,
+        report,
+        sync_error,
+    })
+}
+
 /// Existing vault: take the sync server address + token from a setup code
 /// (only if the code is for this very vault).
 #[tauri::command]
@@ -1323,6 +1418,7 @@ pub fn run() {
             preview_pairing_code,
             join_vault_from_code,
             apply_pairing_code,
+            apply_sync_invite,
         ])
         .run(tauri::generate_context!())
         .expect("error while running rContact");

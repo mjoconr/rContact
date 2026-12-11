@@ -15,6 +15,7 @@ import type {
   QuickUnlockStatus,
   ShareTarget,
   SyncReport,
+  InviteOutcome,
   TransferResult,
   TotpCode,
   RemoteUpdate,
@@ -115,6 +116,8 @@ export interface Backend {
   joinVaultFromCode(code: string, password: string, name: string): Promise<VaultInfo>;
   /** Existing vault: adopt the sync server + token from a code for this same vault. */
   applyPairingCode(code: string): Promise<void>;
+  /** One-step setup from a `rvault-invite:v1:…` code: adopt the invite's vault id + server + token, then sync everything up. */
+  applySyncInvite(inviteCode: string, password: string): Promise<InviteOutcome>;
   /** iPhone/Android: open the camera and resolve with the scanned QR text. */
   scanSetupQr(): Promise<string>;
   /** Close the camera view if a scan is running. */
@@ -218,6 +221,7 @@ function createTauriBackend(): Backend {
     previewPairingCode: (code) => call("preview_pairing_code", { code }),
     joinVaultFromCode: (code, password, name) => call("join_vault_from_code", { code, password, name }),
     applyPairingCode: (code) => call("apply_pairing_code", { code }),
+    applySyncInvite: (inviteCode, password) => call("apply_sync_invite", { inviteCode, password }),
     scanSetupQr: async () => {
       const scanner = await import("@tauri-apps/plugin-barcode-scanner");
       let perm = await scanner.checkPermissions();
