@@ -4,11 +4,13 @@ import type {
   Contact,
   ImportStats,
   InviteOutcome,
+  LockMode,
+  LockSettings,
   QuickUnlockStatus,
+  SecretAuthStatus,
   ShareTarget,
   SyncConfigView,
   TransferResult,
-  UpdateStatus,
   VaultInfo,
 } from "../types";
 import { Field, TokenField } from "./Field";
@@ -16,6 +18,7 @@ import { useIsMobileApp } from "../hooks";
 import { Modal } from "./Modal";
 import { DeleteVaultDialog } from "./DeleteVaultDialog";
 import { ConnectVaultDialog, PairDeviceDialog, ScanOverlay } from "./Pairing";
+import type { Updater } from "./UpdateDialog";
 
 function PasswordPair(props: { pw: string; pw2: string; setPw: (v: string) => void; setPw2: (v: string) => void }) {
   return (
@@ -282,6 +285,10 @@ function InviteCard(props: { onApplied: (o: InviteOutcome) => void }) {
 
 export function SettingsDialog(props: {
   vault: VaultInfo;
+  /** Shared desktop updater: "Check for Updates" opens the centered update dialog. */
+  updater: Updater;
+  lockSettings: LockSettings;
+  onLockSettings: (s: LockSettings) => void;
   onClose: () => void;
   onSaved: () => void;
   /** The vault changed under us (an invite gave it a new vault id and turned sync on). */
@@ -313,7 +320,45 @@ export function SettingsDialog(props: {
   useEffect(() => {
     backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
   }, []);
-  const reloadQuick = () => backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
+  const [secretAuth, setSecretAuth] = useState<SecretAuthStatus | null>(null);
+  const reloadSecretAuth = () =>
+    backend
+      .getSecretAuthStatus()
+      .then(setSecretAuth)
+      .catch(() => setSecretAuth(null));
+  useEffect(() => {
+    void reloadSecretAuth();
+  }, []);
+  const reloadQuick = () => {
+    void reloadSecretAuth();
+    return backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
+  };
+  const [lockMode, setLockMode] = useState<LockMode>(props.lockSettings.lock_mode);
+  const [idleMinutes, setIdleMinutes] = useState(props.lockSettings.auto_lock_minutes);
+  const [secretMinutes, setSecretMinutes] = useState(props.lockSettings.secret_unlock_minutes);
+  const [lockMsg, setLockMsg] = useState("");
+  const clampMinutes = (n: number, fallback: number) => Math.max(1, Math.min(240, Math.round(n || fallback)));
+  const saveLock = async (patch: Partial<LockSettings>, okText: string) => {
+    setLockMsg("");
+    try {
+      const stored = await backend.setLockSettings({ ...props.lockSettings, ...patch });
+      props.onLockSettings(stored);
+      setLockMode(stored.lock_mode);
+      setIdleMinutes(stored.auto_lock_minutes);
+      setSecretMinutes(stored.secret_unlock_minutes);
+      setLockMsg(okText);
+      void reloadSecretAuth();
+    } catch (e) {
+      setLockMsg(errorText(e));
+    }
+  };
+  const secretAuthHint = !secretAuth
+    ? ""
+    : secretAuth.mode === "biometric"
+      ? `Showing or copying a saved login password asks for ${secretAuth.label ?? "Face ID / Touch ID"} every time.`
+      : secretAuth.mode === "pin"
+        ? "Showing or copying a saved login password asks for this vault's app PIN every time."
+        : "This device has no Face ID, Touch ID or app PIN for this vault, so showing or copying a saved login password asks for the master password, which then lasts for the time below.";
   // Mac: "Touch ID" / "Apple Watch" / "Mac Password" come from the system prompt.
   const macAuth = !mobileApp && !!quick?.biometric;
   const deviceName = quick?.biometric
@@ -322,7 +367,7 @@ export function SettingsDialog(props: {
         ? "Touch ID / Apple Watch"
         : quick.biometric
       : quick.biometric === "Passcode"
-        ? "iPhone passcode"
+        ? "device passcode"
         : `${quick.biometric} / Passcode`
     : "Quick Unlock";
   const setQuickUnlock = async (enabled: boolean) => {
@@ -365,39 +410,10 @@ export function SettingsDialog(props: {
       props.notify(errorText(e));
     }
   };
-  const [checking, setChecking] = useState(false);
-  const [updateMsg, setUpdateMsg] = useState("");
-  const [found, setFound] = useState<UpdateStatus | null>(null);
   useEffect(() => {
     backend.appVersion().then(setAppVersion).catch(() => {});
   }, []);
-  const checkUpdates = async () => {
-    setChecking(true);
-    setUpdateMsg("");
-    setFound(null);
-    try {
-      const s = await backend.checkForUpdate();
-      if (s.available) {
-        setFound(s);
-        setUpdateMsg(`rContact v${s.version} is available.`);
-      } else {
-        setUpdateMsg(s.message ?? "You're on the latest version.");
-      }
-    } catch (e) {
-      setUpdateMsg(errorText(e));
-    } finally {
-      setChecking(false);
-    }
-  };
-  const installUpdate = async () => {
-    setChecking(true);
-    try {
-      await backend.installUpdate(); // relaunches on success
-    } catch (e) {
-      setUpdateMsg(errorText(e));
-      setChecking(false);
-    }
-  };
+  const updateCheck = props.updater.manualCheck;
   useEffect(() => {
     backend.getSyncConfig().then((c) => {
       setCfg(c);
@@ -479,7 +495,7 @@ export function SettingsDialog(props: {
       </div>
       <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
         <button onClick={() => setPairing("pair")} disabled={!cfg?.has_token}>
-          📱 Pair iPhone (QR Code)
+          📱 Pair iPhone / iPad (QR Code)
         </button>
         <button onClick={() => setPairing("connect")}>
           {mobileApp ? "📷 Scan or Paste Setup Code" : "Paste Setup Code"}
@@ -511,6 +527,68 @@ export function SettingsDialog(props: {
         )}
         <button onClick={props.onEmergencySheet}>🖨 Print Emergency Sheet</button>
       </div>
+      <h3>Vault lock &amp; saved passwords</h3>
+      <p className="hint">
+        The vault unlocks once and stays open until the app quits or a new day starts — or, if you prefer, until you have been away
+        for a while. Saved login passwords are protected separately.
+      </p>
+      <div className="lock-mode" role="radiogroup" aria-label="When the vault locks">
+        <label className="chk">
+          <input
+            type="radio"
+            name="lock-mode"
+            checked={lockMode === "daily"}
+            onChange={() => {
+              setLockMode("daily");
+              void saveLock({ lock_mode: "daily" }, "The vault now locks on a new day or when the app restarts.");
+            }}
+          />{" "}
+          Daily — lock on a new day or when the app restarts
+        </label>
+        <label className="chk">
+          <input
+            type="radio"
+            name="lock-mode"
+            checked={lockMode === "idle"}
+            onChange={() => {
+              setLockMode("idle");
+              void saveLock(
+                { lock_mode: "idle", auto_lock_minutes: clampMinutes(idleMinutes, 10) },
+                "The vault now locks after the idle timeout.",
+              );
+            }}
+          />{" "}
+          After being idle
+        </label>
+      </div>
+      {lockMode === "idle" && (
+        <label className="field">
+          <span className="field-label">Lock after this many idle minutes (1–240)</span>
+          <span className="lock-minutes">
+            <input type="number" min={1} max={240} value={idleMinutes} onChange={(e) => setIdleMinutes(Number(e.target.value))} />
+            <button
+              onClick={() =>
+                void saveLock({ lock_mode: "idle", auto_lock_minutes: clampMinutes(idleMinutes, 10) }, "Idle timeout saved.")
+              }
+            >
+              Save
+            </button>
+          </span>
+        </label>
+      )}
+      <label className="field">
+        <span className="field-label">Saved passwords stay available after the master password for (minutes, 1–240)</span>
+        <span className="lock-minutes">
+          <input type="number" min={1} max={240} value={secretMinutes} onChange={(e) => setSecretMinutes(Number(e.target.value))} />
+          <button
+            onClick={() => void saveLock({ secret_unlock_minutes: clampMinutes(secretMinutes, 30) }, "Saved-password timeout saved.")}
+          >
+            Save
+          </button>
+        </span>
+      </label>
+      {secretAuthHint && <p className="hint">{secretAuthHint}</p>}
+      {lockMsg && <p className="hint">{lockMsg}</p>}
       {quick?.supported && (
         <>
           <h3>
@@ -522,7 +600,7 @@ export function SettingsDialog(props: {
           </h3>
           <p className="hint">
             {mobileApp
-              ? `Open this vault without typing the master password. The vault key is kept in this iPhone's Keychain (this device only — never iCloud or backups) and is only released after ${deviceName}. Your master password still works and is needed after a password change.`
+              ? `Open this vault without typing the master password. The vault key is kept in this device's Keychain (this device only — never iCloud or backups) and is only released after ${deviceName}. Your master password still works and is needed after a password change.`
               : macAuth
                 ? `Open this vault without typing the master password. The vault key is kept in the macOS Keychain and is only released after ${deviceName === "Touch ID / Apple Watch" ? "Touch ID or your Apple Watch (double-click its side button)" : deviceName}, or your Mac login password as the fallback. Your master password still works and is needed after a password change.`
                 : "Open this vault on this device without typing the master password. The vault key is kept in your system's keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this computer account could open the vault — only turn this on for a device you alone use."}
@@ -613,19 +691,15 @@ export function SettingsDialog(props: {
         rContact {appVersion ? `v${appVersion}` : ""} — updates are downloaded from GitHub Releases and checked against a
         signature before they are installed.
       </p>
+      {mobileApp && <p className="hint">Updates for the iPhone and iPad app come through TestFlight / the App Store.</p>}
       {!mobileApp && (
         <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-          <button onClick={checkUpdates} disabled={checking}>
-            {checking && !found ? "Checking…" : "Check for Updates"}
+          <button onClick={props.updater.checkNow} disabled={!!updateCheck?.busy || props.updater.installing}>
+            {updateCheck?.busy ? "Checking…" : "Check for Updates"}
           </button>
-          {found && (
-            <button className="primary" onClick={installUpdate} disabled={checking}>
-              Update &amp; Restart
-            </button>
-          )}
         </div>
       )}
-      {updateMsg && <p className="hint">{updateMsg}</p>}
+      {!mobileApp && updateCheck && !updateCheck.busy && <p className="hint">{updateCheck.text}</p>}
       <h3>Change master password</h3>
       <Field label="Current password" type="password" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
       <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />

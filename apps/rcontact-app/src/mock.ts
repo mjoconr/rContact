@@ -4,13 +4,38 @@ import type {
   Contact,
   ContactSummary,
   CredentialSuggestion,
+  LockSettings,
   NoteScan,
   PasswordOptions,
   TotpCode,
   VaultFile,
   VaultInfo,
 } from "./types";
-import { DEFAULT_PASSWORD_OPTIONS, newContact, newCredential } from "./types";
+import { DEFAULT_LOCK_SETTINGS, DEFAULT_PASSWORD_OPTIONS, PASSWORD_MASK, isMaskedPassword, newContact, newCredential } from "./types";
+
+/** Same rule as Rust `redact::redacted`: stored login passwords never reach the UI. */
+function redact(c: Contact): Contact {
+  const out: Contact = JSON.parse(JSON.stringify(c));
+  for (const cr of out.credentials) {
+    if (cr.password) cr.password = PASSWORD_MASK;
+    for (const h of cr.password_history ?? []) if (h.password) h.password = PASSWORD_MASK;
+  }
+  return out;
+}
+
+/** Same rule as Rust `redact::restore_masked`: masked passwords keep their stored value. */
+function restoreMasked(c: Contact, prev: Contact | undefined) {
+  for (const cr of c.credentials) {
+    const old = prev?.credentials.find((o) => o.id === cr.id);
+    if (isMaskedPassword(cr.password)) {
+      if (!old) throw "A hidden login password could not be matched to the saved login. Please reopen the contact and try again.";
+      cr.password = old.password;
+    }
+    if (cr.password_history?.some((h) => isMaskedPassword(h.password))) {
+      cr.password_history = old ? JSON.parse(JSON.stringify(old.password_history ?? [])) : cr.password_history.filter((h) => !isMaskedPassword(h.password));
+    }
+  }
+}
 
 const DEMO_PASSWORD = "demo";
 
@@ -225,6 +250,7 @@ export function createMockBackend(): Backend {
   addVault("Home Contacts (demo)", DEMO_PASSWORD, demoContacts());
   addVault("Office Contacts (demo)", DEMO_PASSWORD, demoContacts().slice(2));
   let open: string | null = null;
+  let lockSettings: LockSettings = { ...DEFAULT_LOCK_SETTINGS };
   const cur = () => {
     if (!open) throw "Vault is locked";
     return vaults.get(open)!;
@@ -289,13 +315,14 @@ export function createMockBackend(): Backend {
     getContact: async (id) => {
       const c = cur().contacts.get(id);
       if (!c) throw "Contact not found";
-      return delay(clone(c));
+      return delay(redact(c));
     },
     saveContact: async (contact) => {
       const c = clone(contact);
       if (!c.id) c.id = crypto.randomUUID();
       c.updated_at = Date.now();
       const prev = cur().contacts.get(c.id);
+      restoreMasked(c, prev);
       for (const cr of c.credentials) {
         const old = prev?.credentials.find((o) => o.id === cr.id);
         if (!old) continue;
@@ -308,7 +335,7 @@ export function createMockBackend(): Backend {
       }
       cur().contacts.set(c.id, c);
       recount(cur());
-      return delay(clone(c));
+      return delay(redact(c));
     },
     trashContact: async (id) => {
       const c = cur().contacts.get(id);
@@ -321,7 +348,7 @@ export function createMockBackend(): Backend {
       if (!c) throw "Contact not found";
       delete c.deleted_at;
       recount(cur());
-      return delay(clone(c));
+      return delay(redact(c));
     },
     listTrashed: async () =>
       delay(
@@ -352,7 +379,7 @@ export function createMockBackend(): Backend {
     extractCredential: async (id, s) => {
       const c = cur().contacts.get(id)!;
       c.credentials.push(newCredential({ label: s.label, url: s.url, username: s.username, password: s.password, source: s.source_field, notes: s.is_pin ? "PIN" : "" }));
-      return delay(clone(c));
+      return delay(redact(c));
     },
     generatePassword: async (length, symbols) => {
       const sets = ["abcdefghijkmnopqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", ...(symbols ? ["!@#$%&*?-_+="] : [])];
@@ -402,7 +429,7 @@ export function createMockBackend(): Backend {
         return delay({ ...result, source: null, source_removed: true });
       }
       src.shared_links = [...links.filter((l) => l !== link), newLink];
-      return delay({ ...result, source: clone(src) });
+      return delay({ ...result, source: redact(src) });
     },
     exportBackup: async () => {
       throw "Encrypted backups need the desktop app (this is the browser preview).";
@@ -440,6 +467,50 @@ export function createMockBackend(): Backend {
       setTimeout(async () => {
         try {
           if ((await navigator.clipboard.readText()) === text) await navigator.clipboard.writeText("");
+        } catch {
+          /* browser may refuse clipboard reads */
+        }
+      }, secs * 1000);
+    },
+    getLockSettings: async () => ({ ...lockSettings }),
+    setLockSettings: async (s) => {
+      const clamp = (n: number) => Math.max(1, Math.min(240, Math.round(n) || 1));
+      lockSettings = { lock_mode: s.lock_mode, auto_lock_minutes: clamp(s.auto_lock_minutes), secret_unlock_minutes: clamp(s.secret_unlock_minutes) };
+      return { ...lockSettings };
+    },
+    // Browser preview: the demo password opened the vault, so saved passwords are available
+    // (the desktop / iPhone / iPad apps enforce the real Face ID / Touch ID / PIN / password gate in Rust).
+    getSecretAuthStatus: async () => ({
+      mode: "password",
+      fast_unlock_available: false,
+      unlocked_remaining_secs: lockSettings.secret_unlock_minutes * 60,
+      secret_unlock_minutes: lockSettings.secret_unlock_minutes,
+      label: null,
+    }),
+    authorizeSecretAccess: async (_loginId, _action, password) => {
+      if (password !== undefined && password !== cur().password) throw "Wrong password — please try again.";
+      return {
+        mode: "password",
+        fast_unlock_available: false,
+        unlocked_remaining_secs: lockSettings.secret_unlock_minutes * 60,
+        secret_unlock_minutes: lockSettings.secret_unlock_minutes,
+        label: null,
+      };
+    },
+    revealLoginPassword: async (contactId, loginId, historyIndex) => {
+      const cr = cur().contacts.get(contactId)?.credentials.find((x) => x.id === loginId);
+      const pw = historyIndex === null ? cr?.password : cr?.password_history?.[historyIndex]?.password;
+      if (pw === undefined) throw "Login not found — please save the contact first.";
+      return delay(pw);
+    },
+    copyLoginPassword: async (contactId, loginId, historyIndex, secs) => {
+      const cr = cur().contacts.get(contactId)?.credentials.find((x) => x.id === loginId);
+      const pw = historyIndex === null ? cr?.password : cr?.password_history?.[historyIndex]?.password;
+      if (!pw) throw "This login has no password saved.";
+      await navigator.clipboard?.writeText(pw);
+      setTimeout(async () => {
+        try {
+          if ((await navigator.clipboard.readText()) === pw) await navigator.clipboard.writeText("");
         } catch {
           /* browser may refuse clipboard reads */
         }

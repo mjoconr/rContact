@@ -113,7 +113,8 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, String> {
         Ok(UpdateStatus {
             current_version,
             message: Some(
-                "Updates for the iPhone app come through TestFlight / the App Store.".into(),
+                "Updates for the iPhone and iPad app come through TestFlight / the App Store."
+                    .into(),
             ),
             ..Default::default()
         })
@@ -177,12 +178,90 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
             )
             .await
             .map_err(|e| format!("The update failed: {e}"))?;
-        app.restart();
+        relaunch(&app);
     }
     #[cfg(not(desktop))]
     {
         let _ = &app;
-        Err("Updates for the iPhone app come through TestFlight / the App Store.".into())
+        Err("Updates for the iPhone and iPad app come through TestFlight / the App Store.".into())
+    }
+}
+
+/// Restart into the freshly installed version.
+///
+/// On macOS, Tauri's own `restart()` runs `open -n` from the *old* process while
+/// it is still alive. LaunchServices then has two instances at once (the old one
+/// now lives in a swapped-out temp bundle), and the Dock ends up with the pinned
+/// icon stripped of its running dot plus a second, unpinned icon. Instead, hand
+/// the relaunch to a detached helper that waits until this process has exited
+/// completely and only then opens the bundle (without `-n`), so the Dock sees one
+/// instance quit and the same app start again.
+#[cfg(desktop)]
+fn relaunch(app: &AppHandle) -> ! {
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = macos_bundle_path() {
+        if spawn_macos_relauncher(std::process::id(), &bundle) {
+            app.exit(0);
+            // exit() ends the process; never fall through to a second launch.
+            std::process::exit(0);
+        }
+    }
+    app.restart()
+}
+
+/// The `.app` bundle of the running executable, or `None` when not run from
+/// inside one (for example `cargo run`).
+#[cfg(target_os = "macos")]
+fn macos_bundle_path() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    bundle_from_exe(&exe)
+}
+
+/// `/X/Name.app/Contents/MacOS/exe` → `/X/Name.app`.
+#[cfg(any(target_os = "macos", test))]
+fn bundle_from_exe(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    let named = |p: &std::path::Path, n: &str| p.file_name().is_some_and(|f| f == n);
+    (named(macos, "MacOS")
+        && named(contents, "Contents")
+        && bundle.extension().is_some_and(|e| e == "app"))
+    .then(|| bundle.to_path_buf())
+}
+
+/// The helper script: wait (up to ~30 s) for PID `$1` to exit, give
+/// LaunchServices / the Dock a moment to notice, then open bundle `$2` — the
+/// same app, without `-n`.
+#[cfg(any(target_os = "macos", test))]
+const RELAUNCH_SCRIPT: &str = r#"n=0
+while kill -0 "$1" 2>/dev/null && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+sleep 0.5
+exec /usr/bin/open "$2""#;
+
+/// Start a detached `sh` (own process group) that waits for `pid` to exit,
+/// then opens the bundle.
+#[cfg(target_os = "macos")]
+fn spawn_macos_relauncher(pid: u32, bundle: &std::path::Path) -> bool {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    match Command::new("/bin/sh")
+        .arg("-c")
+        .arg(RELAUNCH_SCRIPT)
+        .arg("rcontact-relaunch")
+        .arg(pid.to_string())
+        .arg(bundle)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+    {
+        Ok(_) => true,
+        Err(e) => {
+            eprintln!("could not start the relaunch helper: {e}");
+            false
+        }
     }
 }
 
@@ -200,6 +279,81 @@ mod tests {
         assert!(pubkey_configured(
             "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEyMzQ="
         ));
+    }
+
+    #[test]
+    fn bundle_path_from_executable() {
+        use std::path::{Path, PathBuf};
+        assert_eq!(
+            bundle_from_exe(Path::new(
+                "/Applications/rContact.app/Contents/MacOS/rcontact-app"
+            )),
+            Some(PathBuf::from("/Applications/rContact.app"))
+        );
+        assert_eq!(
+            bundle_from_exe(Path::new(
+                "/Volumes/Data/Apps/My Tools/rContact.app/Contents/MacOS/rcontact-app"
+            )),
+            Some(PathBuf::from("/Volumes/Data/Apps/My Tools/rContact.app")),
+            "spaces in the path"
+        );
+        // Not inside an app bundle (cargo run, Linux / Windows installs).
+        assert_eq!(
+            bundle_from_exe(Path::new("/repo/target/debug/rcontact-app")),
+            None
+        );
+        assert_eq!(bundle_from_exe(Path::new("/usr/bin/rcontact-app")), None);
+        assert_eq!(
+            bundle_from_exe(Path::new(
+                "/Applications/rContact/Contents/MacOS/rcontact-app"
+            )),
+            None,
+            "folder without .app"
+        );
+        assert_eq!(
+            bundle_from_exe(Path::new(
+                "/Applications/rContact.app/Contents/Resources/rcontact-app"
+            )),
+            None,
+            "not in Contents/MacOS"
+        );
+        assert_eq!(bundle_from_exe(Path::new("rcontact-app")), None);
+    }
+
+    #[test]
+    fn relaunch_script_waits_for_the_old_process_and_never_uses_open_n() {
+        assert!(RELAUNCH_SCRIPT.contains(r#"kill -0 "$1""#));
+        assert!(RELAUNCH_SCRIPT.contains("sleep 0.5"));
+        assert!(RELAUNCH_SCRIPT.contains(r#"exec /usr/bin/open "$2""#));
+        assert!(!RELAUNCH_SCRIPT.contains("open -n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relaunch_script_runs_after_the_pid_is_gone() {
+        // Run the real script with a PID that has already exited and a fake
+        // "bundle"; replace /usr/bin/open with echo so nothing is launched.
+        let script = RELAUNCH_SCRIPT.replace("exec /usr/bin/open", "exec echo opened");
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("exit 0")
+            .spawn()
+            .unwrap();
+        let gone = child.id();
+        child.wait().unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&script)
+            .arg("rcontact-relaunch")
+            .arg(gone.to_string())
+            .arg("/tmp/Example.app")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "opened /tmp/Example.app"
+        );
     }
 
     #[test]

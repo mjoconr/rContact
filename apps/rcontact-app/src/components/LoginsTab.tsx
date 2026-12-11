@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { backend, errorText } from "../api";
 import type {
   Contact,
@@ -9,10 +9,13 @@ import type {
   PasswordOptions,
   TotpCode,
 } from "../types";
-import { DEFAULT_PASSWORD_OPTIONS, newCredential } from "../types";
+import { DEFAULT_PASSWORD_OPTIONS, isMaskedPassword, newCredential } from "../types";
+import { withSecretAuth } from "../secretAuth";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 const CLEAR_SECS = 30;
+/** A revealed saved password is hidden again after this long. */
+const REVEAL_MS = 30_000;
 
 function PasswordOptionsPanel(props: { onUse: (pw: string) => void; notify: (msg: string) => void }) {
   const [opts, setOpts] = useState<PasswordOptions>(loadOptions);
@@ -114,28 +117,58 @@ function loadOptions(): PasswordOptions {
   return { ...DEFAULT_PASSWORD_OPTIONS };
 }
 
-function PasswordHistory(props: { history: PasswordHistoryEntry[]; copy: (text: string, what: string) => void }) {
-  const [shown, setShown] = useState<Set<number>>(new Set());
+/**
+ * Previous passwords, newest first. Saved values arrive masked: Show / Copy fetch them from
+ * Rust after Face ID / Touch ID / PIN / master-password confirmation.
+ */
+function PasswordHistory(props: {
+  history: PasswordHistoryEntry[];
+  contactId: string | null;
+  loginId: string;
+  copy: (text: string, what: string) => void;
+  notify: (msg: string) => void;
+}) {
+  const [shown, setShown] = useState<Record<number, string>>({});
   const rows = [...props.history].map((h, i) => ({ h, i })).reverse(); // newest first
+  const toggle = async (h: PasswordHistoryEntry, i: number) => {
+    if (i in shown) {
+      setShown(({ [i]: _gone, ...rest }) => rest);
+      return;
+    }
+    try {
+      let value = h.password;
+      if (isMaskedPassword(h.password)) {
+        if (!props.contactId) return;
+        const cid = props.contactId;
+        const v = await withSecretAuth(props.loginId, "show", () => backend.revealLoginPassword(cid, props.loginId, i));
+        if (v === null) return;
+        value = v;
+      }
+      setShown((s) => ({ ...s, [i]: value }));
+      window.setTimeout(() => setShown(({ [i]: _gone, ...rest }) => rest), REVEAL_MS);
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+  };
+  const copy = async (h: PasswordHistoryEntry, i: number) => {
+    if (!isMaskedPassword(h.password)) return props.copy(h.password, "Password");
+    if (!props.contactId) return;
+    const cid = props.contactId;
+    try {
+      const done = await withSecretAuth(props.loginId, "copy", () => backend.copyLoginPassword(cid, props.loginId, i, CLEAR_SECS));
+      if (done !== null) props.notify(`Password copied — clipboard clears in ${CLEAR_SECS} seconds`);
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+  };
   return (
     <ul className="pw-history">
       {rows.map(({ h, i }) => (
         <li key={i}>
           <span className="muted">{h.changed_at ? new Date(h.changed_at).toLocaleString() : "Unknown date"}</span>
-          <code>{shown.has(i) ? h.password : "••••••••"}</code>
-          <button
-            onClick={() =>
-              setShown((s) => {
-                const n = new Set(s);
-                if (n.has(i)) n.delete(i);
-                else n.add(i);
-                return n;
-              })
-            }
-          >
-            {shown.has(i) ? "Hide" : "Show"}
-          </button>
-          <button onClick={() => props.copy(h.password, "Password")}>Copy</button>
+          <code>{i in shown ? shown[i] : "••••••••"}</code>
+          <button onClick={() => void toggle(h, i)}>{i in shown ? "Hide" : "Show"}</button>
+          <button onClick={() => void copy(h, i)}>Copy</button>
         </li>
       ))}
     </ul>
@@ -226,17 +259,58 @@ const REPLACE_PASSWORD_ASK = {
 
 function LoginCard(props: {
   cred: CredentialEntry;
+  /** Id of the saved contact (null while it is new): stored passwords are fetched from it. */
+  contactId: string | null;
   onChange: (c: CredentialEntry) => void;
   onRemove: () => void;
   notify: (msg: string) => void;
 }) {
   const [show, setShow] = useState(false);
+  /** The stored password after Show (the draft keeps the mask, so nothing looks edited). */
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const hideTimer = useRef<number>(0);
+  useEffect(() => () => window.clearTimeout(hideTimer.current), []);
   const [showOptions, setShowOptions] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const c = props.cred;
   const [totpOn, setTotpOn] = useState(!!c.totp_secret);
   const [ask, setAsk] = useState<LoginAsk | null>(null);
   const set = (patch: Partial<CredentialEntry>) => props.onChange({ ...c, ...patch, updated_at: Date.now() });
+  /** The password is saved and hidden: the draft holds only the stand-in. */
+  const hidden = isMaskedPassword(c.password);
+  const hidePassword = () => {
+    window.clearTimeout(hideTimer.current);
+    setShow(false);
+    setRevealed(null);
+  };
+  const toggleShow = async () => {
+    if (show) return hidePassword();
+    if (!hidden) return setShow(true);
+    if (!props.contactId) return;
+    const cid = props.contactId;
+    try {
+      const v = await withSecretAuth(c.id, "show", () => backend.revealLoginPassword(cid, c.id, null));
+      if (v === null) return;
+      setRevealed(v);
+      setShow(true);
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = window.setTimeout(hidePassword, REVEAL_MS);
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+  };
+  const copyPassword = async () => {
+    if (!hidden) return copy(c.password, "Password");
+    if (revealed !== null) return copy(revealed, "Password");
+    if (!props.contactId) return;
+    const cid = props.contactId;
+    try {
+      const done = await withSecretAuth(c.id, "copy", () => backend.copyLoginPassword(cid, c.id, null, CLEAR_SECS));
+      if (done !== null) props.notify(`Password copied — clipboard clears in ${CLEAR_SECS} seconds`);
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+  };
   const copy = async (text: string, what: string) => {
     if (!text) return;
     try {
@@ -249,6 +323,7 @@ function LoginCard(props: {
   const usePassword = (pw: string) => {
     const apply = () => {
       set({ password: pw });
+      setRevealed(null);
       setShow(true);
     };
     if (c.password) setAsk({ ...REPLACE_PASSWORD_ASK, run: apply });
@@ -264,6 +339,7 @@ function LoginCard(props: {
   const doGenerate = async () => {
     try {
       set({ password: await backend.generatePasswordWith(loadOptions()) });
+      setRevealed(null);
       setShow(true);
     } catch (e) {
       props.notify(errorText(e));
@@ -337,15 +413,20 @@ function LoginCard(props: {
           <input
             className="password-input"
             type={show ? "text" : "password"}
-            value={c.password}
-            onChange={(e) => set({ password: e.target.value })}
+            value={hidden ? (show && revealed !== null ? revealed : "") : c.password}
+            placeholder={hidden ? "•••••••• saved — Show to see it, or type to replace" : undefined}
+            onChange={(e) => {
+              // Typing over a hidden password replaces it (or edits the revealed value).
+              setRevealed(null);
+              set({ password: e.target.value });
+            }}
             spellCheck={false}
             autoComplete="new-password"
           />
-          <button className="big-btn" onClick={() => setShow(!show)}>
+          <button className="big-btn" onClick={() => void toggleShow()}>
             {show ? "🙈 Hide" : "👁 Show"}
           </button>
-          <button className="big-btn primary" onClick={() => copy(c.password, "Password")}>
+          <button className="big-btn primary" onClick={() => void copyPassword()} disabled={!c.password}>
             Copy Password
           </button>
         </div>
@@ -366,7 +447,9 @@ function LoginCard(props: {
         <input className="login-notes" value={c.notes} placeholder="Notes (optional)" onChange={(e) => set({ notes: e.target.value })} />
       </div>
       {showOptions && <PasswordOptionsPanel onUse={usePassword} notify={props.notify} />}
-      {showHistory && history.length > 0 && <PasswordHistory history={history} copy={copy} />}
+      {showHistory && history.length > 0 && (
+        <PasswordHistory history={history} contactId={props.contactId} loginId={c.id} copy={copy} notify={props.notify} />
+      )}
       {totpOn && <TotpPanel secret={c.totp_secret ?? ""} setSecret={(s) => set({ totp_secret: s })} copy={copy} />}
       {ask && (
         <ConfirmDialog
@@ -444,6 +527,7 @@ export function LoginsTab(props: {
         <LoginCard
           key={c.id}
           cred={c}
+          contactId={props.isNew ? null : draft.id}
           onChange={(nc) => update(i, nc)}
           onRemove={() => setRemoveIndex(i)}
           notify={props.notify}

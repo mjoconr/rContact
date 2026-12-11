@@ -224,9 +224,28 @@ table.stats td:last-child { text-align: right; font-weight: 600; padding-left: 2
 
 .list-ext { width: 90px; }
 
-/* ---------- update banner ---------- */
-.update-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 14px; background: var(--info-bg); border-bottom: 1px solid #a9c4f5; font-size: 0.95em; }
-.update-actions { display: flex; gap: 8px; }
+/* ---------- app update dialog (desktop): centered overlay, never shifts the layout ---------- */
+.modal-backdrop.update-backdrop { z-index: 60; }
+.modal.update-modal { width: min(420px, 100%); }
+.update-title { margin: 0 0 2px; }
+.update-version { margin: 0 0 10px; }
+.update-notes { margin: 0 0 12px; padding: 8px 10px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9em; background: var(--info-bg); border-radius: 8px; }
+.update-error { margin: 0 0 10px; font-size: 0.9em; overflow-wrap: anywhere; }
+.update-progress { margin: 0 0 8px; }
+.update-bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.update-bar-fill { height: 100%; background: var(--accent); transition: width 0.2s ease; }
+.update-bar-fill.indeterminate { width: 35%; animation: update-slide 1.2s ease-in-out infinite; }
+@keyframes update-slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+.update-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.update-dialog-actions .primary { padding: 8px 16px; }
+
+/* ---------- vault lock settings + saved-password prompt ---------- */
+.lock-mode { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
+.lock-minutes { display: flex; gap: 8px; align-items: center; }
+.lock-minutes input { width: 7em; }
+.secret-auth { display: flex; flex-direction: column; gap: 8px; }
+.secret-auth p { margin: 0; }
+.lock-notice { margin-bottom: 14px; }
 
 /* ---------- shared badge / share dialog ---------- */
 .shared-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 0.72em; line-height: 1.6; vertical-align: middle; background: #e3effd; color: #1f4f9a; border: 1px solid #b8d0f3; }
@@ -295,8 +314,7 @@ button.quick-unlock.primary { margin-top: 4px; margin-bottom: 8px; }
 }
 .app.mobile .topbar,
 .mobile-main .alpha,
-.mobile-detail .actionbar,
-.update-banner {
+.mobile-detail .actionbar {
   padding-left: max(10px, env(safe-area-inset-left));
   padding-right: max(10px, env(safe-area-inset-right));
 }
@@ -330,7 +348,7 @@ button.quick-unlock.primary { margin-top: 4px; margin-bottom: 8px; }
   .topbar button,
   .login-foot button,
   .modal-actions button,
-  .update-actions button,
+  .update-dialog-actions button,
   .lock-actions button,
   .alpha button {
     min-height: 44px;
@@ -623,33 +641,7 @@ button.danger:hover:not(:disabled) { background: #8c1d18; border-color: #8c1d18;
   .confirm-dialog .modal-actions > button { flex: none; width: 100%; }
 }
 
-/* ---------- lock screen: pre-login app update (desktop) ---------- */
-.lock-update {
-  position: relative;
-  margin: -8px 0 18px;
-  padding: 12px 36px 12px 14px;
-  background: var(--info-bg, #e8f0fe);
-  border: 1px solid #a9c4f5;
-  border-radius: 10px;
-}
-.lock-update-text { display: flex; flex-direction: column; gap: 2px; }
-.lock-update-text .muted { font-size: 0.85em; }
-.lock-update-close {
-  position: absolute;
-  top: 4px;
-  right: 6px;
-  border: none;
-  background: none;
-  font-size: 1.3em;
-  line-height: 1;
-  padding: 4px 8px;
-  color: var(--muted);
-  cursor: pointer;
-}
-.lock-update-actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
-.lock-update-actions .primary { flex: 1 1 auto; padding: 8px 14px; }
-.lock-update-error { margin: 8px 0 0; font-size: 0.9em; overflow-wrap: anywhere; }
-.lock-update-hint { margin: 8px 0 0; }
+/* ---------- lock screen footer: version + "Check for updates" (desktop) ---------- */
 .lock-version { margin-top: 18px; }
 
 /* ---------- Overview tab: scannable summary, tap any row to edit it ---------- */

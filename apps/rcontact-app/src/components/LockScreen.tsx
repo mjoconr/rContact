@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { backend, errorText } from "../api";
-import type { ImportStats, QuickUnlockStatus, UpdateProgress, UpdateStatus, VaultFile, VaultInfo } from "../types";
-import { updateProgressText } from "../hooks";
+import type { ImportStats, QuickUnlockStatus, VaultFile, VaultInfo } from "../types";
 import { ImportDialog, JoinDialog, NewVaultDialog } from "./Dialogs";
 import { ConnectVaultDialog } from "./Pairing";
 import { useIsMobileApp } from "../hooks";
@@ -10,7 +9,7 @@ import { useIsMobileApp } from "../hooks";
 const autoPrompted = new Set<string>();
 
 /**
- * Button text for the device unlock: "Unlock with Face ID / Passcode" on iPhone,
+ * Button text for the device unlock: "Unlock with Face ID / Passcode" on iPhone / iPad,
  * "Unlock with Touch ID" (or Apple Watch / Mac Password) on a Mac, and the
  * generic "Quick Unlock" for the Windows / Linux keychain.
  */
@@ -23,14 +22,11 @@ export function deviceUnlockLabel(biometric: string | null, mobile = true): stri
 export function LockScreen(props: {
   preselect: string | null;
   onUnlocked: (v: VaultInfo, importStats?: ImportStats) => void;
-  /** Newer signed desktop version found by the shared background check (desktop only). */
-  update: UpdateStatus | null;
+  /** Why the vault locked by itself (e.g. a new day started), shown above the form. */
+  notice?: string;
+  /** The update dialog itself lives in App; the lock screen only offers "Check for updates" (desktop). */
   installing: boolean;
-  updateError: string;
-  updateProgress: UpdateProgress | null;
   manualCheck: { busy: boolean; text: string } | null;
-  onInstallUpdate: () => void;
-  onDismissUpdate: () => void;
   onCheckForUpdate: () => void;
 }) {
   const [vaults, setVaults] = useState<VaultFile[]>([]);
@@ -46,7 +42,7 @@ export function LockScreen(props: {
   const [remember, setRemember] = useState(false);
   const busyRef = useRef(false);
   const [appVersion, setAppVersion] = useState("");
-  // Desktop only: iPhone builds update through TestFlight / the App Store.
+  // Desktop only: iPhone / iPad builds update through TestFlight / the App Store.
   const showUpdates = !mobileApp;
 
   useEffect(() => {
@@ -54,11 +50,9 @@ export function LockScreen(props: {
     backend.appVersion().then(setAppVersion).catch(() => {});
   }, [showUpdates]);
 
-  const update = showUpdates ? props.update : null;
-
   const quickEnabled = !!quick?.supported && quick.enabled;
   const pinEnabled = !!quick?.supported && quick.pin_enabled;
-  // iPhone: when a shortcut is set up, lead with it and tuck the master password away.
+  // iPhone / iPad: when a shortcut is set up, lead with it and tuck the master password away.
   // Mac: the desktop reports "Touch ID" / "Apple Watch" / "Mac Password" for its system prompt.
   const macAuth = !mobileApp && !!quick?.supported && !!quick.biometric;
   const shortcutFirst = mobileApp && (quickEnabled || pinEnabled) && !usePassword;
@@ -110,7 +104,7 @@ export function LockScreen(props: {
       }
     });
 
-  // Offer Face ID (iPhone) or Touch ID / Apple Watch (Mac) once, automatically,
+  // Offer Face ID (iPhone / iPad) or Touch ID / Apple Watch (Mac) once, automatically,
   // when the lock screen opens. The password form stays usable underneath, and
   // a cancelled prompt just leaves the button to try again. A Mac without Touch
   // ID or Watch (password-only prompt) is never auto-prompted.
@@ -150,51 +144,10 @@ export function LockScreen(props: {
   return (
     <div className="lock-screen">
       <div className="lock-card">
-        {update && (
-          <div className="lock-update" role="status" aria-live="polite">
-            {!props.installing && (
-              <button
-                type="button"
-                className="lock-update-close"
-                onClick={props.onDismissUpdate}
-                aria-label="Dismiss update"
-                title="Later"
-              >
-                ×
-              </button>
-            )}
-            <div className="lock-update-text">
-              <strong>rContact v{update.version} is available</strong>
-              <span className="muted">
-                {update.current_version ? `v${update.current_version} → ` : ""}v{update.version}
-              </span>
-            </div>
-            {props.updateError && !props.installing && (
-              <p className="error lock-update-error">{/^(the )?update failed/i.test(props.updateError) ? props.updateError : `Update failed: ${props.updateError}`}</p>
-            )}
-            <div className="lock-update-actions">
-              <button
-                type="button"
-                className="primary"
-                onClick={props.onInstallUpdate}
-                disabled={props.installing}
-              >
-                {props.installing
-                  ? updateProgressText(props.updateProgress)
-                  : props.updateError
-                    ? "Retry Update & Restart"
-                    : "Update & Restart"}
-              </button>
-              {!props.installing && (
-                <button type="button" className="link muted-link" onClick={props.onDismissUpdate}>
-                  Later
-                </button>
-              )}
-            </div>
-            {props.installing && (
-              <p className="hint lock-update-hint">Keep rContact open — it restarts by itself, then you unlock once.</p>
-            )}
-          </div>
+        {props.notice && (
+          <p className="banner info lock-notice" role="status">
+            {props.notice}
+          </p>
         )}
         <div className="logo">
           <span className="logo-mark">☎</span>
@@ -291,7 +244,7 @@ export function LockScreen(props: {
                       Unlock with{" "}
                       {mobileApp
                         ? quick.biometric === "Passcode" || !quick.biometric
-                          ? "the iPhone passcode"
+                          ? "the device passcode"
                           : `${quick.biometric} / Passcode`
                         : quick.biometric === "Touch ID"
                           ? "Touch ID / Apple Watch"
@@ -315,7 +268,7 @@ export function LockScreen(props: {
         ) : (
           <p className="muted">
             {mobileApp
-              ? "No vaults on this iPhone yet. Tap Connect to Existing Vault and scan the QR code from your computer, or start a new vault."
+              ? "No vaults on this device yet. Tap Connect to Existing Vault and scan the QR code from your computer, or start a new vault."
               : "No vaults yet. Import your METZ Phones database, connect to an existing synced vault, or start a new vault."}
           </p>
         )}
@@ -352,7 +305,7 @@ export function LockScreen(props: {
             >
               Check for updates
             </button>
-            {props.manualCheck && !update && <span className="lock-version-msg"> — {props.manualCheck.text}</span>}
+            {props.manualCheck && !props.manualCheck.busy && <span className="lock-version-msg"> — {props.manualCheck.text}</span>}
           </p>
         )}
       </div>

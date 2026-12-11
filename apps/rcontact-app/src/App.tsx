@@ -16,22 +16,21 @@ import { MoreMenu } from "./components/MoreMenu";
 import { SearchBox } from "./components/SearchBox";
 import { SyncButton, type SyncButtonState } from "./components/SyncButton";
 import { LockScreen } from "./components/LockScreen";
-import { updateProgressText, useIdleTimer, useIsMobile } from "./hooks";
+import { UpdateDialog, useUpdater, type Updater } from "./components/UpdateDialog";
+import { useDailyLock, useIdleTimer, useIsMobile } from "./hooks";
+import { SecretAuthPrompt } from "./secretAuth";
 import type {
   Contact,
   ContactSummary,
   CredentialSuggestion,
   ImportStats,
   NoteScan,
+  LockSettings,
   RemoteUpdate,
-  UpdateProgress,
-  UpdateStatus,
   VaultFile,
   VaultInfo,
 } from "./types";
-import { newContact, TRASH_RETENTION_DAYS } from "./types";
-
-const AUTO_LOCK_MINUTES = 10;
+import { DEFAULT_LOCK_SETTINGS, newContact, TRASH_RETENTION_DAYS } from "./types";
 /** Returning to the app triggers a catch-up sync, at most this often. */
 const FOREGROUND_SYNC_MIN_MS = 5000;
 
@@ -40,66 +39,12 @@ export default function App() {
   const [preselect, setPreselect] = useState<string | null>(null);
   const [importStats, setImportStats] = useState<ImportStats | null>(null);
   const [ready, setReady] = useState(false);
-  const [update, setUpdate] = useState<UpdateStatus | null>(null);
-  const [installing, setInstalling] = useState(false);
-  const [updateError, setUpdateError] = useState("");
-  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
-  /** Result of a manual "Check for updates" on the lock screen (null = none yet). */
-  const [manualCheck, setManualCheck] = useState<{ busy: boolean; text: string } | null>(null);
-
-  // One quiet update check shortly after startup. Offline / not configured /
-  // any error: stay silent — updates are never worth interrupting anyone for.
-  useEffect(() => {
-    // Starts straight away so the lock screen can offer the update before login.
-    backend
-      .checkForUpdate()
-      .then((s) => s.available && setUpdate((cur) => cur ?? s))
-      .catch(() => {});
-  }, []);
-
-  // Download progress from the Rust updater (only while installing).
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    let alive = true;
-    backend
-      .onUpdateProgress((p) => setUpdateProgress(p))
-      .then((u) => (alive ? (unlisten = u) : u()))
-      .catch(() => {});
-    return () => {
-      alive = false;
-      unlisten?.();
-    };
-  }, []);
-
-  const installUpdate = async () => {
-    setInstalling(true);
-    setUpdateError("");
-    setUpdateProgress(null);
-    try {
-      await backend.installUpdate(); // relaunches the app on success
-    } catch (e) {
-      setUpdateError(errorText(e));
-      setInstalling(false);
-      setUpdateProgress(null);
-    }
-  };
-
-  // Manual check from the lock screen footer. Failures are shown quietly there.
-  const checkForUpdateNow = async () => {
-    setManualCheck({ busy: true, text: "Checking for updates…" });
-    try {
-      const s = await backend.checkForUpdate();
-      if (s.available) {
-        setUpdate(s);
-        setUpdateError("");
-        setManualCheck(null);
-      } else {
-        setManualCheck({ busy: false, text: s.message ?? "You're on the latest version." });
-      }
-    } catch {
-      setManualCheck({ busy: false, text: "Couldn't check for updates right now." });
-    }
-  };
+  // One shared updater (desktop only): the startup check and manual checks (lock screen /
+  // Settings) all open the same centered "Update Available" dialog, rendered for both the
+  // locked and the unlocked app.
+  const updater = useUpdater();
+  /** Why the vault locked by itself (shown on the lock screen), if it did. */
+  const [lockNotice, setLockNotice] = useState("");
 
   useEffect(() => {
     backend
@@ -114,7 +59,10 @@ export default function App() {
     let unlisten: (() => void) | null = null;
     let alive = true;
     backend
-      .onBackendLocked(() => setVault(null))
+      .onBackendLocked((reason) => {
+        setLockNotice(lockReasonText(reason));
+        setVault(null);
+      })
       .then((u) => (alive ? (unlisten = u) : u()))
       .catch(() => {});
     return () => {
@@ -124,6 +72,7 @@ export default function App() {
   }, []);
 
   const unlocked = (v: VaultInfo, stats?: ImportStats) => {
+    setLockNotice("");
     setVault(v);
     setImportStats(stats ?? null);
   };
@@ -131,18 +80,17 @@ export default function App() {
   if (!ready) return null;
   if (!vault)
     return (
-      <LockScreen
-        preselect={preselect}
-        onUnlocked={unlocked}
-        update={update}
-        installing={installing}
-        updateError={updateError}
-        updateProgress={updateProgress}
-        manualCheck={manualCheck}
-        onInstallUpdate={installUpdate}
-        onDismissUpdate={() => setUpdate(null)}
-        onCheckForUpdate={checkForUpdateNow}
-      />
+      <>
+        <LockScreen
+          preselect={preselect}
+          onUnlocked={unlocked}
+          notice={lockNotice}
+          installing={updater.installing}
+          manualCheck={updater.manualCheck}
+          onCheckForUpdate={updater.checkNow}
+        />
+        <UpdateDialog updater={updater} />
+      </>
     );
   return (
     <>
@@ -150,8 +98,9 @@ export default function App() {
         key={vault.path}
         vault={vault}
         setVault={setVault}
-        onLock={async (switchTo) => {
+        onLock={async (switchTo, reason) => {
           await backend.lockVault();
+          setLockNotice(reason ? lockReasonText(reason) : "");
           setPreselect(switchTo ?? vault.path);
           setVault(null);
         }}
@@ -162,30 +111,29 @@ export default function App() {
           setPreselect(null);
           setVault(null);
         }}
-        update={update}
-        installing={installing}
-        updateError={updateError}
-        updateProgress={updateProgress}
-        onInstallUpdate={installUpdate}
-        onDismissUpdate={() => setUpdate(null)}
+        updater={updater}
       />
+      <UpdateDialog updater={updater} />
       {importStats && <ImportResultDialog stats={importStats} onClose={() => setImportStats(null)} />}
     </>
   );
 }
 
+/** Lock-screen note for a lock the app did by itself. */
+function lockReasonText(reason: string): string {
+  if (reason === "new-day") return "Locked for the new day — unlock once to keep going.";
+  if (reason === "idle") return "Locked after inactivity.";
+  return "";
+}
+
 function MainWindow(props: {
   vault: VaultInfo;
   setVault: (v: VaultInfo) => void;
-  onLock: (switchTo?: string) => void;
+  /** Lock the vault; `reason` ("new-day" / "idle") is shown on the lock screen. */
+  onLock: (switchTo?: string, reason?: string) => void;
   onOpened: (v: VaultInfo, stats?: ImportStats) => void;
   onVaultDeleted: () => void;
-  update: UpdateStatus | null;
-  installing: boolean;
-  updateError: string;
-  updateProgress: UpdateProgress | null;
-  onInstallUpdate: () => void;
-  onDismissUpdate: () => void;
+  updater: Updater;
 }) {
   const { vault } = props;
   const mobile = useIsMobile();
@@ -214,7 +162,17 @@ function MainWindow(props: {
   const toastTimer = useRef<number>(0);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
 
-  useIdleTimer(AUTO_LOCK_MINUTES, () => props.onLock());
+  const [lockSettings, setLockSettings] = useState<LockSettings>(DEFAULT_LOCK_SETTINGS);
+  useEffect(() => {
+    let alive = true;
+    backend
+      .getLockSettings()
+      .then((s) => alive && setLockSettings(s))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [vault.path]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -223,6 +181,21 @@ function MainWindow(props: {
   }, []);
 
   const dirty = useMemo(() => JSON.stringify(saved) !== JSON.stringify(draft) && draft !== null, [saved, draft]);
+
+  // Whole-vault lock: once per app launch / calendar day (default), or after the idle
+  // timeout when picked in Settings → Security. The Rust side enforces both a minute later.
+  const idleMode = lockSettings.lock_mode === "idle";
+  useIdleTimer(lockSettings.auto_lock_minutes, idleMode, () => props.onLock(undefined, "idle"));
+  const pending = useRef<{ draft: Contact | null; dirty: boolean }>({ draft: null, dirty: false });
+  pending.current = { draft, dirty };
+  useDailyLock(!idleMode, () => {
+    void (async () => {
+      // A new day started: save unsaved edits first, then lock.
+      const { draft: d, dirty: unsaved } = pending.current;
+      if (unsaved && d) await backend.saveContact(d).catch(() => {});
+      props.onLock(undefined, "new-day");
+    })();
+  });
 
   const refreshList = useCallback(async () => {
     try {
@@ -566,30 +539,11 @@ function MainWindow(props: {
     confirmDiscard(() => props.onLock(path));
   };
 
-  const updateBanner = props.update && (
-    <div className="update-banner" role="status">
-      <span>
-        rContact v{props.update.version} is available
-        {props.update.notes ? " — see the release notes on GitHub." : "."}
-        {props.updateError && <strong className="error"> {props.updateError}</strong>}
-      </span>
-      <span className="update-actions">
-        <button className="primary" onClick={props.onInstallUpdate} disabled={props.installing}>
-          {props.installing ? updateProgressText(props.updateProgress) : "Update & Restart"}
-        </button>
-        <button onClick={props.onDismissUpdate} disabled={props.installing}>
-          Dismiss
-        </button>
-      </span>
-    </div>
-  );
-
   // On a phone the search box only belongs to the contact list; inside a contact it just eats height.
   const hideSearch = mobile && !!draft && mobileView === "detail";
 
   const topBar = (
     <>
-    {updateBanner}
     <header className="topbar">
       <div className="tb-group">
         <span className="app-mark" title="rContact">☎</span>
@@ -764,6 +718,9 @@ function MainWindow(props: {
       {dialog === "settings" && (
         <SettingsDialog
           vault={vault}
+          updater={props.updater}
+          lockSettings={lockSettings}
+          onLockSettings={setLockSettings}
           onImport={() => setDialog("import")}
           onEmergencySheet={() => setDialog("sheet")}
           notify={notify}
@@ -871,6 +828,7 @@ function MainWindow(props: {
         />
       )}
       {dialog === "sheet" && <EmergencySheet vault={vault} onClose={() => setDialog(null)} />}
+      <SecretAuthPrompt />
     </div>
   );
 }

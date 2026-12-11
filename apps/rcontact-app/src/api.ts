@@ -13,6 +13,8 @@ import type {
   PasswordOptions,
   PlatformInfo,
   QuickUnlockStatus,
+  LockSettings,
+  SecretAuthStatus,
   ShareTarget,
   SyncReport,
   InviteOutcome,
@@ -36,8 +38,11 @@ export interface Backend {
   lockVault(): Promise<void>;
   /** Heartbeat for the Rust-side auto-lock (call on user activity, throttled). */
   touchActivity(): Promise<void>;
-  /** Called when the backend locked the vault by itself (idle auto-lock). Returns an unsubscribe function. */
-  onBackendLocked(cb: () => void): Promise<() => void>;
+  /**
+   * Called when the backend locked the vault by itself: `"idle"` (idle timeout) or `"new-day"`
+   * (daily lock backstop). Returns an unsubscribe function.
+   */
+  onBackendLocked(cb: (reason: string) => void): Promise<() => void>;
   /** Live sync (or a background sync) changed this device's data; refresh what's on screen. */
   onRemoteUpdated(cb: (u: RemoteUpdate) => void): Promise<() => void>;
   vaultInfo(): Promise<VaultInfo | null>;
@@ -65,6 +70,21 @@ export interface Backend {
   generatePassword(length: number, symbols: boolean): Promise<string>;
   /** Copies text and clears the clipboard after `clearAfterSecs` if unchanged. */
   copySecret(text: string, clearAfterSecs: number): Promise<void>;
+  /** Lock settings of the open vault on this device. */
+  getLockSettings(): Promise<LockSettings>;
+  /** Save the lock settings (minutes are clamped to 1–240); returns what was stored. */
+  setLockSettings(settings: LockSettings): Promise<LockSettings>;
+  /** How Show / Copy of saved passwords is confirmed here (Face ID / Touch ID, PIN or master password). */
+  getSecretAuthStatus(): Promise<SecretAuthStatus>;
+  /** Face ID / Touch ID prompt (no password / pin), or check the PIN / master password, for login `loginId`. */
+  authorizeSecretAccess(loginId: string, action: "show" | "copy", password?: string, pin?: string): Promise<SecretAuthStatus>;
+  /**
+   * A stored login password (or previous password, `historyIndex` oldest first).
+   * Fails with "SECRET_AUTH_REQUIRED" until access is confirmed — use `withSecretAuth`.
+   */
+  revealLoginPassword(contactId: string, loginId: string, historyIndex: number | null): Promise<string>;
+  /** Copy a stored login password on the Rust side (auto-cleared). Same gate as `revealLoginPassword`. */
+  copyLoginPassword(contactId: string, loginId: string, historyIndex: number | null, clearAfterSecs: number): Promise<void>;
   /** Open a Login's website in the default browser (http/https only). */
   openUrl(url: string): Promise<void>;
   /** Password or passphrase using the "⚙ Options" rules. */
@@ -157,7 +177,7 @@ function createTauriBackend(): Backend {
     touchActivity: () => call("touch_activity"),
     onBackendLocked: async (cb) => {
       const { listen } = await import("@tauri-apps/api/event");
-      return listen("vault-locked", () => cb());
+      return listen<string>("vault-locked", (e) => cb(e.payload));
     },
     onRemoteUpdated: async (cb) => {
       const { listen } = await import("@tauri-apps/api/event");
@@ -178,6 +198,15 @@ function createTauriBackend(): Backend {
     extractCredential: (id, suggestion) => call("extract_credential", { id, suggestion }),
     generatePassword: (length, symbols) => call("generate_password", { length, symbols }),
     copySecret: (text, clearAfterSecs) => call("copy_secret", { text, clearAfterSecs }),
+    getLockSettings: () => call("get_lock_settings"),
+    setLockSettings: (settings) => call("set_lock_settings", { settings }),
+    getSecretAuthStatus: () => call("get_secret_auth_status"),
+    authorizeSecretAccess: (loginId, action, password, pin) =>
+      call("authorize_secret_access", { id: loginId, action, password: password ?? null, pin: pin ?? null }),
+    revealLoginPassword: (contactId, loginId, historyIndex) =>
+      call("reveal_login_password", { contactId, loginId, historyIndex }),
+    copyLoginPassword: (contactId, loginId, historyIndex, clearAfterSecs) =>
+      call("copy_login_password", { contactId, loginId, historyIndex, clearAfterSecs }),
     openUrl: (url) => call("open_url", { url }),
     generatePasswordWith: (options) => call("generate_password_with", { options }),
     totpCode: (secret) => call("totp_code", { secret }),
@@ -236,7 +265,7 @@ function createTauriBackend(): Backend {
       let perm = await scanner.checkPermissions();
       if (perm !== "granted") perm = await scanner.requestPermissions();
       if (perm !== "granted") {
-        throw "Camera access is off. Allow it in iPhone Settings → rContact → Camera, or paste the setup code instead.";
+        throw "Camera access is off. Allow it in Settings → rContact → Camera, or paste the setup code instead.";
       }
       const r = await scanner.scan({ windowed: true, formats: [scanner.Format.QRCode], cameraDirection: "back" });
       return r.content;

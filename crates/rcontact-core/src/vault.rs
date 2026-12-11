@@ -19,6 +19,7 @@ use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::{self, KdfParams, KeyBundle, SecretKey};
+use crate::lock::LockSettings;
 use crate::merge::{self, Version};
 use crate::model::*;
 use crate::scanner::{self, CredentialSuggestion, NoteScan};
@@ -499,6 +500,10 @@ impl Vault {
         if c.id.starts_with("__") {
             return Err(Error::Invalid("reserved id".into()));
         }
+        // Login passwords the UI never revealed arrive masked: put the stored
+        // values back so an edit can never overwrite them.
+        let id = c.id.clone();
+        crate::redact::restore_masked(&mut c, self.contacts.get(&id))?;
         let ts = self.next_timestamp(&c.id)?;
         c.updated_at = ts;
         c.device_id = self.device_id.clone();
@@ -1143,6 +1148,36 @@ impl Vault {
             &crypto::record_aad(&self.vault_id, "__sync_config__"),
         )?;
         self.set_local("sync_config", &ct)
+    }
+
+    /// Lock settings for this vault on this device (encrypted with the vault
+    /// key, never synced). Missing or unreadable settings (for example after
+    /// the vault adopted a new id) fall back to the defaults: daily lock.
+    pub fn lock_settings(&self) -> Result<LockSettings> {
+        let Some(ct) = self.get_local("lock_settings")? else {
+            return Ok(LockSettings::default());
+        };
+        let parsed = crypto::decrypt(
+            &self.key,
+            &ct,
+            &crypto::record_aad(&self.vault_id, "__lock_settings__"),
+        )
+        .ok()
+        .and_then(|plain| serde_json::from_slice::<LockSettings>(&plain).ok());
+        Ok(parsed.unwrap_or_default().clamped())
+    }
+
+    /// Store the lock settings (minutes clamped to 1..=240); returns what was stored.
+    pub fn set_lock_settings(&mut self, settings: &LockSettings) -> Result<LockSettings> {
+        let s = settings.clamped();
+        let plain = Zeroizing::new(serde_json::to_vec(&s)?);
+        let ct = crypto::encrypt(
+            &self.key,
+            &plain,
+            &crypto::record_aad(&self.vault_id, "__lock_settings__"),
+        )?;
+        self.set_local("lock_settings", &ct)?;
+        Ok(s)
     }
 
     pub fn last_seq(&self) -> Result<i64> {

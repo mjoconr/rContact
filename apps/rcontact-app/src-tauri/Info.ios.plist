@@ -10,5 +10,7 @@
 	<string>rContact uses the microphone only when you tap voice search to dictate a contact name.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>rContact uses Apple Speech Recognition to turn your spoken search into text.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

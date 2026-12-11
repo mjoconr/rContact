@@ -9,14 +9,18 @@
 //! * [`pairing`]  – "scan this QR code" setup payload for adding a device to a synced vault
 //! * [`password`] – random-password and passphrase generator
 //! * [`totp`]    – RFC 6238 two-factor codes
+//! * [`lock`]    – daily / idle vault lock rules and per-device lock settings
+//! * [`redact`]  – keeps login passwords out of contacts sent to the UI
 //! * [`sync`]    – wire types + offline-first sync client for the rVaultSync server
 
 pub mod crypto;
 pub mod error;
+pub mod lock;
 pub mod merge;
 pub mod model;
 pub mod pairing;
 pub mod password;
+pub mod redact;
 pub mod scanner;
 pub mod search;
 pub mod sse;

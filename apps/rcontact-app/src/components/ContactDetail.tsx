@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Contact, CredentialSuggestion, LabeledValue, NoteScan, VaultInfo } from "../types";
-import { emptyAddress } from "../types";
+import { emptyAddress, isMaskedPassword } from "../types";
 import { maskSecrets } from "../hooks";
 import { AddressEditor, Field, LabeledList } from "./Field";
 import { LoginsTab } from "./LoginsTab";
@@ -316,7 +316,8 @@ export function ContactDetail(props: {
   const set = (p: Partial<Contact>) => props.setDraft({ ...d, ...p });
   const secrets = [
     ...(props.scan?.suggestions.map((s) => s.password) ?? []),
-    ...d.credentials.map((c) => c.password).filter((p) => p.length >= 4),
+    // Saved passwords arrive masked (they never reach the web view), so only typed ones can be hidden here.
+    ...d.credentials.map((c) => c.password).filter((p) => p.length >= 4 && !isMaskedPassword(p)),
   ];
   return (
     <>

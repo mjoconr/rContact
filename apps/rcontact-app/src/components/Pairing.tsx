@@ -10,7 +10,7 @@ import { Modal } from "./Modal";
 export const PAIRING_SECURITY_NOTE =
   "Contains your sync server address and access token — never your master password. Only scan with your own device.";
 
-/** Desktop: "Pair iPhone (QR Code)". */
+/** Desktop: "Pair iPhone / iPad (QR Code)". */
 export function PairDeviceDialog(props: { onClose: () => void; notify: (msg: string) => void }) {
   const [view, setView] = useState<PairingView | null>(null);
   const [err, setErr] = useState("");
@@ -33,16 +33,16 @@ export function PairDeviceDialog(props: { onClose: () => void; notify: (msg: str
     }
   };
   return (
-    <Modal title="Pair iPhone (QR Code)" onClose={props.onClose}>
+    <Modal title="Pair iPhone / iPad (QR Code)" onClose={props.onClose}>
       <p className="hint">
-        On the iPhone: install rContact, tap <strong>Connect to Existing Vault</strong>, then <strong>Scan Setup QR</strong> and
-        point the camera here. You only type your master password once, on the iPhone.
+        On the iPhone or iPad: install rContact, tap <strong>Connect to Existing Vault</strong>, then <strong>Scan Setup QR</strong> and
+        point the camera here. You only type your master password once, on the iPhone or iPad.
       </p>
       {err && <p className="error">{err}</p>}
       {view && (
         <>
           <div className="qr-box">
-            <img src={view.qr} alt="Setup QR code for your iPhone" width={280} height={280} />
+            <img src={view.qr} alt="Setup QR code for your iPhone or iPad" width={280} height={280} />
           </div>
           <dl className="pair-summary">
             <dt>Vault</dt>
@@ -81,7 +81,7 @@ export function ScanOverlay(props: { onCancel: () => void; title?: string; sub?:
     <div className="scan-overlay" role="dialog" aria-label="Scan QR code">
       <div className="scan-top">
         <p>{props.title ?? "Point the camera at the QR code shown on your computer."}</p>
-        <p className="scan-sub">{props.sub ?? "Settings → Sync → Pair iPhone (QR Code)"}</p>
+        <p className="scan-sub">{props.sub ?? "Settings → Sync → Pair iPhone / iPad (QR Code)"}</p>
       </div>
       <div className="scan-frame" aria-hidden="true" />
       <div className="scan-bottom">
@@ -95,7 +95,7 @@ export function ScanOverlay(props: { onCancel: () => void; title?: string; sub?:
 }
 
 /**
- * "Connect to Existing Vault": scan (iPhone) or paste a setup code, then either
+ * "Connect to Existing Vault": scan (iPhone / iPad) or paste a setup code, then either
  * download the vault to this device (`new-device`, asks for the master password)
  * or update the sync settings of the open vault (`existing`).
  */
@@ -177,8 +177,8 @@ export function ConnectVaultDialog(props: {
           <>
             <p className="hint">
               {props.mode === "new-device"
-                ? "On your computer open Settings → Sync → Pair iPhone (QR Code), then scan it here. The vault is downloaded still-encrypted and opened with your master password."
-                : "On the other device open Settings → Sync → Pair iPhone (QR Code) and scan or paste its setup code."}
+                ? "On your computer open Settings → Sync → Pair iPhone / iPad (QR Code), then scan it here. The vault is downloaded still-encrypted and opened with your master password."
+                : "On the other device open Settings → Sync → Pair iPhone / iPad (QR Code) and scan or paste its setup code."}
             </p>
             {mobileApp && (
               <button className="primary big wide-btn" onClick={scan} disabled={scanning}>

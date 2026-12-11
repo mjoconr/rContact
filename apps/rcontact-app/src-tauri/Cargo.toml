@@ -27,6 +27,8 @@ tauri-plugin-opener = "2"
 url.workspace = true
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 base64.workspace = true
+# Local calendar date for the "lock on a new day" rule.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Native iPhone voice search (Apple Speech); a no-op stub on desktop.
 tauri-plugin-voice-search.workspace = true
 

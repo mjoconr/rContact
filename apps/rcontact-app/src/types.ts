@@ -47,6 +47,19 @@ export interface PasswordHistoryEntry {
   changed_at: number;
 }
 
+/**
+ * What the backend sends instead of a stored login password (and each previous password).
+ * The real value only comes through `revealLoginPassword` / `copyLoginPassword` after Face ID /
+ * Touch ID / PIN / master-password confirmation. Saving a contact that still holds the mask keeps
+ * the stored password. Must match `rcontact_core::redact::PASSWORD_MASK`.
+ */
+export const PASSWORD_MASK = "\u2063rcontact:hidden-password\u2063";
+
+/** True when `password` is the stand-in for a stored (hidden) password. */
+export function isMaskedPassword(password: string | null | undefined): boolean {
+  return password === PASSWORD_MASK;
+}
+
 export interface SharedRecordLink {
   target_vault_id: string;
   target_vault_name: string;
@@ -183,7 +196,7 @@ export interface SyncConfigView {
   has_token: boolean;
 }
 
-/** What the "Pair iPhone" dialog shows (the token itself never reaches the UI). */
+/** What the "Pair iPhone / iPad" dialog shows (the token itself never reaches the UI). */
 export interface PairingView {
   /** `data:image/svg+xml;base64,…` QR code. */
   qr: string;
@@ -284,6 +297,31 @@ export function newCredential(partial: Partial<CredentialEntry> = {}): Credentia
     source: "",
     ...partial,
   };
+}
+
+/** "daily": lock when the app restarts or a new local calendar day starts; "idle": after `auto_lock_minutes`. */
+export type LockMode = "daily" | "idle";
+
+/** Per-vault lock settings on this device (Settings → Security). */
+export interface LockSettings {
+  lock_mode: LockMode;
+  /** Idle minutes (1–240), used when `lock_mode` is "idle". */
+  auto_lock_minutes: number;
+  /** Minutes saved passwords stay available after the master password (1–240), on devices without Face ID / Touch ID / PIN. */
+  secret_unlock_minutes: number;
+}
+
+export const DEFAULT_LOCK_SETTINGS: LockSettings = { lock_mode: "daily", auto_lock_minutes: 10, secret_unlock_minutes: 30 };
+
+/** How Show / Copy of saved login passwords is confirmed on this device. */
+export interface SecretAuthStatus {
+  mode: "biometric" | "pin" | "password";
+  fast_unlock_available: boolean;
+  /** Seconds left in the master-password window (password mode). */
+  unlocked_remaining_secs: number | null;
+  secret_unlock_minutes: number;
+  /** "Face ID", "Touch ID", "Apple Watch" or "Passcode" in biometric mode. */
+  label: string | null;
 }
 
 /** Result of an update check (desktop builds only do real checks). */

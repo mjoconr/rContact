@@ -39,19 +39,20 @@ export function useIsMobile(): boolean {
 const HEARTBEAT_MS = 30_000;
 
 /**
- * Calls `onIdle` after `minutes` without keyboard/mouse/touch activity.
- * Activity is also reported to the backend (throttled), which enforces its
+ * Calls `onIdle` after `minutes` without keyboard/mouse/touch activity (only while `enabled`).
+ * Activity is always reported to the backend (throttled), which enforces its
  * own auto-lock shortly after this one in case the web view stops running.
  */
-export function useIdleTimer(minutes: number, onIdle: () => void) {
+export function useIdleTimer(minutes: number, enabled: boolean, onIdle: () => void) {
   const cb = useRef(onIdle);
   cb.current = onIdle;
   useEffect(() => {
-    let t = window.setTimeout(() => cb.current(), minutes * 60_000);
+    const arm = () => (enabled ? window.setTimeout(() => cb.current(), minutes * 60_000) : 0);
+    let t = arm();
     let lastBeat = 0;
     const reset = () => {
       window.clearTimeout(t);
-      t = window.setTimeout(() => cb.current(), minutes * 60_000);
+      t = arm();
       const now = Date.now();
       if (now - lastBeat > HEARTBEAT_MS) {
         lastBeat = now;
@@ -64,7 +65,45 @@ export function useIdleTimer(minutes: number, onIdle: () => void) {
       window.clearTimeout(t);
       events.forEach((e) => window.removeEventListener(e, reset));
     };
-  }, [minutes]);
+  }, [minutes, enabled]);
+}
+
+/** Local calendar date as `YYYY-M-D`. */
+export function localDay(d = new Date()): string {
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/** How often the daily lock re-checks the date while the app is visible. */
+const DAILY_CHECK_MS = 30_000;
+
+/**
+ * Daily lock: calls `onNewDay` once the local calendar date differs from the
+ * date when `enabled` became true. Checked every 30 s and the moment the app
+ * comes back to the foreground (a phone, tablet or laptop may have slept overnight).
+ * The backend enforces the same rule a minute later as a backstop.
+ */
+export function useDailyLock(enabled: boolean, onNewDay: () => void) {
+  const cb = useRef(onNewDay);
+  cb.current = onNewDay;
+  useEffect(() => {
+    if (!enabled) return;
+    const day = localDay();
+    let fired = false;
+    const check = () => {
+      if (fired || localDay() === day) return;
+      fired = true;
+      cb.current();
+    };
+    const onVisible = () => document.visibilityState === "visible" && check();
+    const every = window.setInterval(check, DAILY_CHECK_MS);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", check);
+    return () => {
+      window.clearInterval(every);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", check);
+    };
+  }, [enabled]);
 }
 
 /** Replace any secrets (passwords/PINs found by the scanner) with bullets. */
