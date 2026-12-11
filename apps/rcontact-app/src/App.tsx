@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { backend, errorText } from "./api";
 import { AlphabetBar, ContactTable, MobileList } from "./components/ContactList";
 import { ContactDetail, type Tab } from "./components/ContactDetail";
@@ -10,6 +10,7 @@ import {
   SettingsDialog,
   MoveDialog,
 } from "./components/Dialogs";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { LockScreen } from "./components/LockScreen";
 import { useIdleTimer, useIsMobile } from "./hooks";
 import type {
@@ -110,6 +111,15 @@ export default function App() {
   );
 }
 
+type ConfirmRequest = {
+  title: string;
+  message: ReactNode;
+  confirmLabel: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+};
+
 function MainWindow(props: {
   vault: VaultInfo;
   setVault: (v: VaultInfo) => void;
@@ -141,6 +151,7 @@ function MainWindow(props: {
   const [, setNowTick] = useState(0);
   const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | null>(null);
   const toastTimer = useRef<number>(0);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
 
   useIdleTimer(AUTO_LOCK_MINUTES, () => props.onLock());
 
@@ -169,7 +180,22 @@ function MainWindow(props: {
     backend.listVaults().then(setVaultFiles).catch(() => {});
   }, [vault.path]);
 
-  const confirmDiscard = () => !dirty || window.confirm("You have unsaved changes. Discard them?");
+  // Ask before throwing away unsaved edits. If nothing changed, run `action`
+  // straight away; otherwise show the in-app "Discard changes?" dialog.
+  const confirmDiscard = (action: () => void) => {
+    if (!dirty) {
+      action();
+      return;
+    }
+    setConfirm({
+      title: "Discard changes?",
+      message: "You have unsaved changes to this contact. If you continue, they will be lost.",
+      confirmLabel: "Discard",
+      cancelLabel: "Keep editing",
+      danger: true,
+      onConfirm: action,
+    });
+  };
 
   const load = async (id: string) => {
     const [c, s] = await Promise.all([backend.getContact(id), backend.scanNotes(id)]);
@@ -184,7 +210,10 @@ function MainWindow(props: {
       if (mobile) setMobileView("detail");
       return;
     }
-    if (!confirmDiscard()) return;
+    confirmDiscard(() => void openSelected(id));
+  };
+
+  const openSelected = async (id: string) => {
     try {
       setSelectedId(id);
       await load(id);
@@ -200,8 +229,9 @@ function MainWindow(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, mobile]);
 
-  const onNew = () => {
-    if (!confirmDiscard()) return;
+  const onNew = () => confirmDiscard(startNew);
+
+  const startNew = () => {
     const c = newContact();
     setSelectedId(null);
     setSaved(c);
@@ -230,12 +260,26 @@ function MainWindow(props: {
     }
   };
 
-  const onDelete = async () => {
+  const onDelete = () => {
     if (!saved || isNew) return;
+    const id = saved.id;
     const name = [saved.first_name, saved.last_name].filter(Boolean).join(" ") || saved.company || "this contact";
-    if (!window.confirm(`Delete ${name}? This cannot be undone.`)) return;
+    setConfirm({
+      title: "Delete Contact?",
+      message: (
+        <>
+          Are you sure you want to permanently delete <strong>"{name}"</strong>? This cannot be undone.
+        </>
+      ),
+      confirmLabel: "Delete Contact",
+      danger: true,
+      onConfirm: () => void deleteContact(id),
+    });
+  };
+
+  const deleteContact = async (id: string) => {
     try {
-      await backend.deleteContact(saved.id);
+      await backend.deleteContact(id);
       setSelectedId(null);
       setSaved(null);
       setDraft(null);
@@ -348,8 +392,8 @@ function MainWindow(props: {
   })();
 
   const switchVault = (path: string) => {
-    if (path === vault.path || !confirmDiscard()) return;
-    props.onLock(path);
+    if (path === vault.path) return;
+    confirmDiscard(() => props.onLock(path));
   };
 
   const updateBanner = props.update && (
@@ -406,7 +450,7 @@ function MainWindow(props: {
         <button onClick={() => setDialog("settings")} aria-label="Settings" title="Settings">
           ⚙
         </button>
-        <button className="lock-btn" onClick={() => confirmDiscard() && props.onLock()}>
+        <button className="lock-btn" onClick={() => confirmDiscard(() => props.onLock())}>
           🔒 {mobile ? "" : "Lock Vault"}
         </button>
       </div>
@@ -417,16 +461,21 @@ function MainWindow(props: {
   const actionBar = (
     <div className="actionbar">
       {mobile && (
-        <button className="back" onClick={() => confirmDiscard() && (setMobileView("list"), setDraft(saved))}>
+        <button
+          className="back"
+          onClick={() =>
+            confirmDiscard(() => {
+              setMobileView("list");
+              setDraft(saved);
+            })
+          }
+        >
           ‹ Back
         </button>
       )}
       <button onClick={onNew}>New</button>
       <button className="primary" onClick={onSave} disabled={!dirty && !isNew}>
         Save
-      </button>
-      <button onClick={onDelete} disabled={isNew || !saved}>
-        Delete
       </button>
       <button onClick={onCancel} disabled={!dirty && !isNew}>
         Cancel
@@ -439,6 +488,12 @@ function MainWindow(props: {
         ⇪ Move…
       </button>
       {dirty && <span className="unsaved">● unsaved changes</span>}
+      {/* Delete sits at the far end of the toolbar, away from Save, and is
+          styled quietly so it is hard to press by accident. */}
+      <span className="actionbar-spacer" aria-hidden="true" />
+      <button className="btn-danger-ghost delete-btn" onClick={onDelete} disabled={isNew || !saved}>
+        Delete
+      </button>
     </div>
   );
 
@@ -580,6 +635,20 @@ function MainWindow(props: {
             });
             notify(`Moved to "${name}".`);
             scheduleSync();
+          }}
+        />
+      )}
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.title}
+          message={confirm.message}
+          confirmLabel={confirm.confirmLabel}
+          cancelLabel={confirm.cancelLabel}
+          danger={confirm.danger}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            setConfirm(null);
+            confirm.onConfirm();
           }}
         />
       )}

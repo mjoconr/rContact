@@ -430,3 +430,28 @@ html.scanning #root { visibility: hidden; }
   .notes-tab .note-compact { min-height: 64px; max-height: 84px; }
   .notes-tab .notes-call-log { max-height: none; overflow: visible; }
 }
+
+/* ---------- in-app confirm dialog ---------- */
+.confirm-backdrop { z-index: 90; }
+.confirm-dialog { width: min(420px, 100%); }
+.confirm-message { margin: 4px 0 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.confirm-dialog .modal-actions { margin-bottom: 0; }
+.confirm-cancel:focus, .confirm-dialog button:focus-visible { outline: 3px solid #6ea0ff; outline-offset: 2px; }
+button.danger { background: var(--danger); border-color: #8c1d18; color: #fff; }
+button.danger:hover:not(:disabled) { background: #8c1d18; border-color: #8c1d18; }
+
+/* ---------- toolbar: keep Delete away from Save ---------- */
+.actionbar { flex-wrap: wrap; }
+.actionbar-spacer { flex: 1 1 auto; min-width: 16px; }
+.actionbar .btn-danger-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.actionbar .btn-danger-ghost:hover:not(:disabled),
+.actionbar .btn-danger-ghost:focus-visible {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: #fdecea;
+}
+.actionbar .btn-danger-ghost:disabled { opacity: 0.35; }

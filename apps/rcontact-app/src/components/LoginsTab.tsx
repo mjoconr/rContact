@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { backend, errorText } from "../api";
 import type {
   Contact,
@@ -10,6 +10,7 @@ import type {
   TotpCode,
 } from "../types";
 import { DEFAULT_PASSWORD_OPTIONS, newCredential } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 const CLEAR_SECS = 30;
 
@@ -215,6 +216,14 @@ function TotpPanel(props: {
   );
 }
 
+type LoginAsk = { title: string; message: ReactNode; confirmLabel: string; run: () => void };
+
+const REPLACE_PASSWORD_ASK = {
+  title: "Replace password?",
+  message: "Replace the current password with a new one?",
+  confirmLabel: "Replace",
+};
+
 function LoginCard(props: {
   cred: CredentialEntry;
   onChange: (c: CredentialEntry) => void;
@@ -226,6 +235,7 @@ function LoginCard(props: {
   const [showHistory, setShowHistory] = useState(false);
   const c = props.cred;
   const [totpOn, setTotpOn] = useState(!!c.totp_secret);
+  const [ask, setAsk] = useState<LoginAsk | null>(null);
   const set = (patch: Partial<CredentialEntry>) => props.onChange({ ...c, ...patch, updated_at: Date.now() });
   const copy = async (text: string, what: string) => {
     if (!text) return;
@@ -237,12 +247,21 @@ function LoginCard(props: {
     }
   };
   const usePassword = (pw: string) => {
-    if (c.password && !window.confirm("Replace the current password with a new one?")) return;
-    set({ password: pw });
-    setShow(true);
+    const apply = () => {
+      set({ password: pw });
+      setShow(true);
+    };
+    if (c.password) setAsk({ ...REPLACE_PASSWORD_ASK, run: apply });
+    else apply();
   };
   const generate = async () => {
-    if (c.password && !window.confirm("Replace the current password with a new one?")) return;
+    if (c.password) {
+      setAsk({ ...REPLACE_PASSWORD_ASK, run: () => void doGenerate() });
+      return;
+    }
+    await doGenerate();
+  };
+  const doGenerate = async () => {
     try {
       set({ password: await backend.generatePasswordWith(loadOptions()) });
       setShow(true);
@@ -252,8 +271,18 @@ function LoginCard(props: {
   };
   const toggleTotp = () => {
     if (totpOn) {
-      if (c.totp_secret && !window.confirm("Turn off 2FA codes for this login? The saved 2FA secret will be removed when you Save.")) return;
-      set({ totp_secret: "" });
+      if (c.totp_secret) {
+        setAsk({
+          title: "Turn off 2FA codes?",
+          message: "Turn off 2FA codes for this login? The saved 2FA secret will be removed when you Save.",
+          confirmLabel: "Turn off 2FA",
+          run: () => {
+            set({ totp_secret: "" });
+            setTotpOn(false);
+          },
+        });
+        return;
+      }
       setTotpOn(false);
     } else {
       setTotpOn(true);
@@ -339,6 +368,19 @@ function LoginCard(props: {
       {showOptions && <PasswordOptionsPanel onUse={usePassword} notify={props.notify} />}
       {showHistory && history.length > 0 && <PasswordHistory history={history} copy={copy} />}
       {totpOn && <TotpPanel secret={c.totp_secret ?? ""} setSecret={(s) => set({ totp_secret: s })} copy={copy} />}
+      {ask && (
+        <ConfirmDialog
+          title={ask.title}
+          message={ask.message}
+          confirmLabel={ask.confirmLabel}
+          danger
+          onCancel={() => setAsk(null)}
+          onConfirm={() => {
+            setAsk(null);
+            ask.run();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -378,6 +420,7 @@ export function LoginsTab(props: {
   notify: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [removeIndex, setRemoveIndex] = useState<number | null>(null);
   const { draft, setDraft } = props;
   const update = (i: number, c: CredentialEntry) =>
     setDraft({ ...draft, credentials: draft.credentials.map((x, j) => (j === i ? c : x)) });
@@ -402,10 +445,7 @@ export function LoginsTab(props: {
           key={c.id}
           cred={c}
           onChange={(nc) => update(i, nc)}
-          onRemove={() => {
-            if (window.confirm(`Remove the login "${c.label || "untitled"}"?`))
-              setDraft({ ...draft, credentials: draft.credentials.filter((_, j) => j !== i) });
-          }}
+          onRemove={() => setRemoveIndex(i)}
           notify={props.notify}
         />
       ))}
@@ -423,6 +463,25 @@ export function LoginsTab(props: {
       >
         + Add Login
       </button>
+      {removeIndex !== null && draft.credentials[removeIndex] && (
+        <ConfirmDialog
+          title="Remove login?"
+          message={
+            <>
+              Remove the login <strong>"{draft.credentials[removeIndex].label || "untitled"}"</strong> from this contact?
+              It is removed for good when you Save.
+            </>
+          }
+          confirmLabel="Remove Login"
+          danger
+          onCancel={() => setRemoveIndex(null)}
+          onConfirm={() => {
+            const i = removeIndex;
+            setRemoveIndex(null);
+            setDraft({ ...draft, credentials: draft.credentials.filter((_, j) => j !== i) });
+          }}
+        />
+      )}
     </div>
   );
 }
