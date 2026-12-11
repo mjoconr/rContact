@@ -201,6 +201,8 @@ export interface PairingPreview {
 export interface SyncReport {
   pulled: number;
   pushed: number;
+  /** Records that actually changed locally (excludes our own pushes echoed back). */
+  applied: number;
   merged: number;
   conflicts: number;
   conflict_copies: number;
@@ -387,4 +389,13 @@ export function trashAge(deletedAt: number | null | undefined, now = Date.now())
     ago: days === 0 ? "Deleted today" : `Deleted ${days}d ago`,
     left: leftDays === 0 ? "removed soon" : leftDays === 1 ? "1 day left" : `${leftDays} days left`,
   };
+}
+
+/** Payload of the `sync-remote-updated` event (a background / live sync changed this device). */
+export interface RemoteUpdate {
+  pulled: number;
+  pushed: number;
+  applied: number;
+  conflict_copies: number;
+  seq: number;
 }

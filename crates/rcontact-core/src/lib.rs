@@ -19,6 +19,7 @@ pub mod pairing;
 pub mod password;
 pub mod scanner;
 pub mod search;
+pub mod sse;
 pub mod sync;
 pub mod totp;
 pub mod vault;

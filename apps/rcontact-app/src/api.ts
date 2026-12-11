@@ -17,6 +17,7 @@ import type {
   SyncReport,
   TransferResult,
   TotpCode,
+  RemoteUpdate,
   UpdateProgress,
   UpdateStatus,
   VaultFile,
@@ -36,6 +37,8 @@ export interface Backend {
   touchActivity(): Promise<void>;
   /** Called when the backend locked the vault by itself (idle auto-lock). Returns an unsubscribe function. */
   onBackendLocked(cb: () => void): Promise<() => void>;
+  /** Live sync (or a background sync) changed this device's data; refresh what's on screen. */
+  onRemoteUpdated(cb: (u: RemoteUpdate) => void): Promise<() => void>;
   vaultInfo(): Promise<VaultInfo | null>;
   listContacts(query: string, letter: string | null): Promise<ContactSummary[]>;
   getContact(id: string): Promise<Contact>;
@@ -145,6 +148,10 @@ function createTauriBackend(): Backend {
     onBackendLocked: async (cb) => {
       const { listen } = await import("@tauri-apps/api/event");
       return listen("vault-locked", () => cb());
+    },
+    onRemoteUpdated: async (cb) => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<RemoteUpdate>("sync-remote-updated", (e) => cb(e.payload));
     },
     vaultInfo: () => call("vault_info"),
     listContacts: (query, letter) => call("list_contacts", { query, letter }),

@@ -304,6 +304,15 @@ vault is open. Background syncs never pop up errors — the toolbar just shows
 "Synced 2m ago" or "Offline — will retry". The **⟳ Sync** button still syncs
 on demand.
 
+**Live updates.** While a vault is unlocked, rContact keeps one connection open
+to the sync server (Server-Sent Events, `GET /v1/vaults/{id}/events`, rVaultSync
+v0.2.0+). When another device pushes, the server sends only a sequence number —
+never any data — and this device pulls and shows the change within a second or
+two, without touching a contact you are in the middle of editing. Coming back to
+the app (iPhone foreground, window focus) also syncs straight away, since iOS
+suspends open connections in the background. Against an older server without
+`/events` live push quietly turns itself off and everything else keeps working.
+
 **Conflicts.** Offline edits merge field by field (phone changed on the PC +
 note changed on the iPhone → both kept). If the *same* field changed on both,
 the newer edit wins and the other version is kept as a "conflict copy" contact.

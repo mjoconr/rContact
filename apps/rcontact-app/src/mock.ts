@@ -254,6 +254,7 @@ export function createMockBackend(): Backend {
     },
     touchActivity: async () => {},
     onBackendLocked: async () => () => {},
+    onRemoteUpdated: async () => () => {},
     lockVault: async () => {
       open = null;
     },
@@ -441,7 +442,7 @@ export function createMockBackend(): Backend {
     },
     syncNow: async () => {
       if (!cur().sync) throw "Sync is not set up for this vault yet";
-      return delay({ pulled: 0, pushed: 0, merged: 0, conflicts: 0, conflict_copies: 0, rejected: 0, retries: 0, latest_seq: 0 });
+      return delay({ pulled: 0, pushed: 0, applied: 0, merged: 0, conflicts: 0, conflict_copies: 0, rejected: 0, retries: 0, latest_seq: 0 });
     },
     joinVault: async () => {
       throw "Joining a synced vault needs the desktop or iPhone app.";

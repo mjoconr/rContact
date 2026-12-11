@@ -3,6 +3,7 @@
 //! Only the currently unlocked vault is held in memory (behind a mutex);
 //! locking drops it, which zeroizes the vault key.
 
+mod live_sync;
 mod pairing;
 mod quick_unlock;
 mod updater;
@@ -48,6 +49,8 @@ struct AppState {
     /// The secret most recently put on the clipboard by `copy_secret`, so it
     /// can be wiped on lock (only if the clipboard still holds it).
     clipboard_secret: StdMutex<Option<Zeroizing<String>>>,
+    /// Live (SSE) sync watcher + the "a sync is running" counter.
+    live: live_sync::LiveSync,
 }
 
 impl Default for AppState {
@@ -57,18 +60,23 @@ impl Default for AppState {
             share_keys: Mutex::new(HashMap::new()),
             last_activity: StdMutex::new(Instant::now()),
             clipboard_secret: StdMutex::new(None),
+            live: live_sync::LiveSync::default(),
         }
     }
 }
 
 impl AppState {
     async fn set_vault(&self, v: Vault) {
+        self.live.stop(); // never keep watching the vault being replaced
         self.share_keys.lock().await.clear();
         *self.vault.lock().await = Some(v);
         self.touch();
     }
 
     async fn lock_all(&self) {
+        // Stop the live-sync watcher first so it can never outlive the vault
+        // (and can't make the lock wait for a network round trip).
+        self.live.stop();
         *self.vault.lock().await = None;
         self.share_keys.lock().await.clear();
     }
@@ -331,6 +339,7 @@ async fn open_vault(
     .map_err(friendly)?;
     let i = info(&v);
     state.set_vault(v).await;
+    live_sync::restart(&app).await;
     Ok(i)
 }
 
@@ -755,6 +764,7 @@ async fn quick_unlock_vault(
     .await??;
     let i = info(&v);
     state.set_vault(v).await;
+    live_sync::restart(&app).await;
     Ok(i)
 }
 
@@ -838,6 +848,7 @@ async fn pin_unlock_vault(
     let v = blocking(move || open_with_stored_key(&p, &key)).await??;
     let i = info(&v);
     state.set_vault(v).await;
+    live_sync::restart(&app).await;
     Ok(i)
 }
 
@@ -960,11 +971,12 @@ async fn get_sync_config(state: State<'_, AppState>) -> CmdResult<Option<SyncCon
 
 #[tauri::command]
 async fn set_sync_config(
+    app: AppHandle,
     state: State<'_, AppState>,
     server_url: String,
     token: String,
 ) -> CmdResult<()> {
-    with_vault!(state, v => {
+    let saved: CmdResult<()> = with_vault!(state, v => {
         let token = if token.trim().is_empty() {
             v.sync_config().map_err(friendly)?.map(|c| c.token.clone()).unwrap_or_default()
         } else {
@@ -976,11 +988,16 @@ async fn set_sync_config(
         let cfg = SyncConfig { server_url: server_url.trim().trim_end_matches('/').to_string(), token };
         SyncClient::from_config(&cfg).map_err(friendly)?; // validates the URL
         v.set_sync_config(&cfg).map_err(friendly)
-    })
+    });
+    saved?;
+    // New server / token: restart the live-sync watcher with the new settings.
+    live_sync::restart(&app).await;
+    Ok(())
 }
 
 #[tauri::command]
 async fn sync_now(state: State<'_, AppState>) -> CmdResult<SyncReport> {
+    let _running = state.live.begin_manual();
     let mut guard = state.vault.lock().await;
     let v = guard.as_mut().ok_or("Vault is locked")?;
     let cfg = v
@@ -988,7 +1005,10 @@ async fn sync_now(state: State<'_, AppState>) -> CmdResult<SyncReport> {
         .map_err(friendly)?
         .ok_or("Sync is not set up for this vault yet")?;
     let client = SyncClient::from_config(&cfg).map_err(friendly)?;
-    sync::sync_vault(v, &client).await.map_err(friendly)
+    let report = sync::sync_vault(v, &client).await.map_err(friendly)?;
+    // A good sync proves the token works: let a sleeping live-sync watcher retry now.
+    state.live.wake();
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1044,6 +1064,7 @@ async fn join_remote(
         Ok((v, _report)) => {
             let i = info(&v);
             state.set_vault(v).await;
+            live_sync::restart(app).await;
             Ok(i)
         }
         Err(e) => {
@@ -1157,10 +1178,14 @@ async fn join_vault_from_code(
 /// Existing vault: take the sync server address + token from a setup code
 /// (only if the code is for this very vault).
 #[tauri::command]
-async fn apply_pairing_code(state: State<'_, AppState>, code: String) -> CmdResult<()> {
+async fn apply_pairing_code(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    code: String,
+) -> CmdResult<()> {
     let code = Zeroizing::new(code);
     let p = PairingPayload::parse(&code).map_err(friendly)?;
-    with_vault!(state, v => {
+    let applied: CmdResult<()> = with_vault!(state, v => {
         if p.vault_id != v.vault_id() {
             return Err("This setup code is for a different vault. To add that vault to this device, lock this one and use “Connect to an existing vault” on the lock screen.".into());
         }
@@ -1170,7 +1195,10 @@ async fn apply_pairing_code(state: State<'_, AppState>, code: String) -> CmdResu
         };
         SyncClient::from_config(&cfg).map_err(friendly)?;
         v.set_sync_config(&cfg).map_err(friendly)
-    })
+    });
+    applied?;
+    live_sync::restart(&app).await;
+    Ok(())
 }
 
 /// Which kind of build this is, so the UI can hide desktop-only features

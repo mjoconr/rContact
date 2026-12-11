@@ -23,6 +23,7 @@ import type {
   CredentialSuggestion,
   ImportStats,
   NoteScan,
+  RemoteUpdate,
   UpdateProgress,
   UpdateStatus,
   VaultFile,
@@ -31,6 +32,8 @@ import type {
 import { newContact, TRASH_RETENTION_DAYS } from "./types";
 
 const AUTO_LOCK_MINUTES = 10;
+/** Returning to the app triggers a catch-up sync, at most this often. */
+const FOREGROUND_SYNC_MIN_MS = 5000;
 
 export default function App() {
   const [vault, setVault] = useState<VaultInfo | null>(null);
@@ -452,6 +455,58 @@ function MainWindow(props: {
     window.clearTimeout(debounce.current);
     debounce.current = window.setTimeout(() => syncRef.current(true), 3000);
   }, []);
+
+  // Live sync: the backend holds an SSE connection to the server and runs a
+  // quiet sync when another device pushes. When that changed anything here,
+  // refresh the list + counts, and the open contact only if it has no unsaved
+  // edits (never clobber what the user is typing).
+  const onRemoteUpdated = async (_u: RemoteUpdate) => {
+    if (!syncing.current) {
+      setLastSynced(Date.now());
+      setSyncOffline(false);
+      setSyncError("");
+      setSyncState({ busy: false, text: "" });
+    }
+    await refreshList();
+    const id = selectedIdRef.current;
+    if (id && !dirtyRef.current) await load(id).catch(() => {});
+  };
+  const remoteRef = useRef(onRemoteUpdated);
+  remoteRef.current = onRemoteUpdated;
+  useEffect(() => {
+    if (!vault.has_sync) return;
+    let alive = true;
+    let unlisten: (() => void) | null = null;
+    backend
+      .onRemoteUpdated((u) => void remoteRef.current(u))
+      .then((u) => (alive ? (unlisten = u) : u()))
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [vault.has_sync, vault.path]);
+
+  // Foreground / resume: iOS freezes sockets in the background, and a desktop
+  // window may have been hidden for hours, so catch up the moment the app is
+  // visible again. At most once per 5 s, and never on top of a running sync.
+  const lastForegroundSync = useRef(0);
+  useEffect(() => {
+    if (!vault.has_sync) return;
+    const catchUp = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (syncing.current || now - lastForegroundSync.current < FOREGROUND_SYNC_MIN_MS) return;
+      lastForegroundSync.current = now;
+      void syncRef.current(true);
+    };
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("focus", catchUp);
+    return () => {
+      document.removeEventListener("visibilitychange", catchUp);
+      window.removeEventListener("focus", catchUp);
+    };
+  }, [vault.has_sync, vault.path]);
 
   useEffect(() => {
     if (!vault.has_sync) return;
