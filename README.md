@@ -32,7 +32,7 @@ sync between your devices.
 ## Features
 
 - Familiar layout: vault picker, A–Z strip, yellow/white contact list, and a
-  card with **Record / Logins / Address / Phone / Email / Notes / All Fields** tabs.
+  card with **Overview / Record / Logins / Address / Phone / Email / Notes** tabs (Overview lists every populated field; tap a row to jump to its edit tab).
 - **Logins tab** with big *Show/Hide*, *Copy Username*, *Copy Password*
   (the clipboard clears itself after 30 seconds), an **Open** button for the
   website, a one-click *Generate Password* button with **⚙ Options**
@@ -185,7 +185,7 @@ Mapping is driven by `metatable.metagroup`: `1000` categories; `1001` phones
 contact + metatableid; labels containing "Email"/"WWW" go to email/web); `1002`
 email; `1003` addresses (`subfield` 3007 = street, 3001 = city, 3006 = state,
 3011 = postcode, 3003 = country); `1004` dates; `2032` web site. Any other group
-or unknown sub-field code is kept under **All Fields** so nothing is lost.
+or unknown sub-field code is kept and shown under **Overview** so nothing is lost.
 Dynamic addresses/phones that exactly repeat the main record's primary address or
 phone (+ext) are dropped (reported as "duplicates skipped"). `custom1`–`4` labels
 come from the `status` table.

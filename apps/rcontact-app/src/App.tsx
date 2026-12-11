@@ -186,7 +186,7 @@ function MainWindow(props: {
   const [saved, setSaved] = useState<Contact | null>(null);
   const [draft, setDraft] = useState<Contact | null>(null);
   const [scan, setScan] = useState<NoteScan | null>(null);
-  const [tab, setTab] = useState<Tab>("Record");
+  const [tab, setTab] = useState<Tab>("Overview");
   const [isNew, setIsNew] = useState(false);
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
   const [toast, setToast] = useState("");
@@ -267,6 +267,7 @@ function MainWindow(props: {
   const openSelected = async (id: string) => {
     try {
       setSelectedId(id);
+      setTab("Overview");
       await load(id);
       if (mobile) setMobileView("detail");
     } catch (e) {

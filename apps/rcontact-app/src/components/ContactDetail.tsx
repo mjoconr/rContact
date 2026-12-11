@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Contact, CredentialSuggestion, LabeledValue, NoteScan, VaultInfo } from "../types";
 import { emptyAddress } from "../types";
 import { maskSecrets } from "../hooks";
 import { AddressEditor, Field, LabeledList } from "./Field";
 import { LoginsTab } from "./LoginsTab";
 
-export const TABS = ["Record", "Logins", "Address", "Phone", "Email", "Notes", "All Fields"] as const;
+export const TABS = ["Overview", "Record", "Logins", "Address", "Phone", "Email", "Notes"] as const;
 export type Tab = (typeof TABS)[number];
 
 const PHONE_LABELS = ["Office", "Home", "FAX", "Mobile", "Pager", "Other", "PC", "Car Phone"];
@@ -94,53 +94,112 @@ function RecordTab(props: { d: Contact; set: (p: Partial<Contact>) => void; secr
   );
 }
 
-function AllFields(props: { d: Contact; vault: VaultInfo; secrets: string[] }) {
-  const d = props.d;
-  const rows: [string, string][] = [
-    ["Salutation", d.salutation],
-    ["Prefix", d.prefix],
-    ["First name", d.first_name],
-    ["Middle name", d.middle_name],
-    ["Last name", d.last_name],
-    ["Suffix", d.suffix],
-    ["Title", d.title],
-    ["Company", d.company],
-    ["Department", d.department],
-    ["Street", d.address.street],
-    ["City", d.address.city],
-    ["State", d.address.state],
-    ["Postcode", d.address.zip],
-    ["Country", d.address.country],
-    [`Phone (${d.phone_type || "Office"})`, d.phone],
-    ["Phone ext", d.phone_ext],
-    ["FAX", d.fax],
-    [`Email (${d.email_type || "Internet"})`, d.email],
-    ...d.custom.map((c, i): [string, string] => [props.vault.custom_labels[i] || `Custom${i + 1}`, c]),
-    ...d.phones.map((p): [string, string] => [`Phone: ${p.label}`, p.ext ? `${p.value} ext ${p.ext}` : p.value]),
-    ...d.emails.map((p): [string, string] => [`Email: ${p.label}`, p.value]),
-    ...d.websites.map((p): [string, string] => [`Web: ${p.label}`, p.value]),
-    ...d.addresses.map((a): [string, string] => [`Address: ${a.label}`, [a.street, a.city, a.state, a.zip, a.country].filter(Boolean).join(", ")]),
-    ...d.dates.map((p): [string, string] => [p.label || "Date", p.value]),
-    ...d.extra_fields.map((p): [string, string] => [p.label, p.value]),
-    ["Categories", d.categories.join(", ")],
-    ["Note 1", maskSecrets(d.note1, props.secrets)],
-    ["Note 2", maskSecrets(d.note2, props.secrets)],
-    ...d.credentials.map((c): [string, string] => [`Login: ${c.label}`, `${c.username} / ••••••`]),
-    ["Created", [d.created, d.created_by].filter(Boolean).join(" by ")],
-    ["Modified", [d.modified, d.modified_by].filter(Boolean).join(" by ")],
-    ["METZ contact id", d.legacy_id?.toString() ?? ""],
-  ];
+interface OverviewRow {
+  key: string;
+  label: string;
+  value: string;
+  tab: Tab;
+}
+
+/**
+ * Overview: every populated field of a contact on one scannable page.
+ * Each row knows which edit tab owns it, so tapping/clicking a row jumps
+ * straight there. The legacy METZ contact id is kept in the data but never shown.
+ */
+function overviewRows(d: Contact, vault: VaultInfo, secrets: string[]): OverviewRow[] {
+  const rows: OverviewRow[] = [];
+  const add = (key: string, label: string, value: string | undefined | null, tab: Tab) => {
+    if (value && value.trim()) rows.push({ key, label, value, tab });
+  };
+  add("salutation", "Salutation", d.salutation, "Record");
+  add("prefix", "Prefix", d.prefix, "Record");
+  add("first", "First name", d.first_name, "Record");
+  add("middle", "Middle name", d.middle_name, "Record");
+  add("last", "Last name", d.last_name, "Record");
+  add("suffix", "Suffix", d.suffix, "Record");
+  add("title", "Title", d.title, "Record");
+  add("company", "Company", d.company, "Record");
+  add("department", "Department", d.department, "Record");
+  const primaryAddr = [d.address.street, d.address.city, d.address.state, d.address.zip, d.address.country];
+  if (primaryAddr.some((v) => v && v.trim())) {
+    add("street", "Street", d.address.street, "Address");
+    add("city", "City", d.address.city, "Address");
+    add("state", "State", d.address.state, "Address");
+    add("zip", "Postcode", d.address.zip, "Address");
+    add("country", "Country", d.address.country, "Address");
+  }
+  d.addresses.forEach((a, i) =>
+    add(`addr-${i}`, `Address: ${a.label}`, [a.street, a.city, a.state, a.zip, a.country].filter(Boolean).join(", "), "Address"),
+  );
+  add("phone", `Phone (${d.phone_type || "Office"})`, d.phone, "Phone");
+  add("ext", "Phone ext", d.phone_ext, "Phone");
+  add("fax", "FAX", d.fax, "Phone");
+  d.phones.forEach((p, i) => add(`phone-${i}`, `Phone: ${p.label}`, p.ext ? `${p.value} ext ${p.ext}` : p.value, "Phone"));
+  add("email", `Email (${d.email_type || "Internet"})`, d.email, "Email");
+  d.emails.forEach((p, i) => add(`email-${i}`, `Email: ${p.label}`, p.value, "Email"));
+  d.websites.forEach((p, i) => add(`web-${i}`, `Web: ${p.label}`, p.value, "Email"));
+  d.dates.forEach((p, i) => add(`date-${i}`, p.label || "Date", p.value, "Email"));
+  add("note1", "Note 1", maskSecrets(d.note1, secrets), "Notes");
+  add("note2", "Note 2", maskSecrets(d.note2, secrets), "Notes");
+  d.custom.forEach((c, i) => add(`custom-${i}`, vault.custom_labels[i] || `Custom${i + 1}`, c, "Notes"));
+  if (d.call_log.length > 0) add("calllog", "Call log", `${d.call_log.length} ${d.call_log.length === 1 ? "entry" : "entries"}`, "Notes");
+  if (d.credentials.length > 0) {
+    const n = d.credentials.length;
+    const titles = d.credentials.map((c) => c.label || c.url || c.username).filter(Boolean);
+    add("logins", "Logins", `${n} saved${titles.length ? `: ${titles.join(", ")}` : ""} — tap to view`, "Logins");
+  }
+  add("categories", "Categories", d.categories.join(", "), "Record");
+  d.extra_fields.forEach((p, i) => add(`extra-${i}`, p.label, p.value, "Record"));
+  add("created", "Created", [d.created, d.created_by].filter(Boolean).join(" by "), "Record");
+  add("modified", "Modified", [d.modified, d.modified_by].filter(Boolean).join(" by "), "Record");
+  return rows;
+}
+
+function OverviewTab(props: { d: Contact; vault: VaultInfo; secrets: string[]; goTab: (t: Tab) => void }) {
+  const rows = overviewRows(props.d, props.vault, props.secrets);
+  // A plain click/tap jumps to the edit tab; a drag that selected text is left alone so it can be copied.
+  const activate = (tab: Tab) => () => {
+    if (window.getSelection()?.toString()) return;
+    props.goTab(tab);
+  };
+  const onKey = (tab: Tab) => (e: ReactKeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      props.goTab(tab);
+    }
+  };
+  if (rows.length === 0) {
+    return (
+      <div className="overview-empty">
+        <p className="muted">This contact has no details yet.</p>
+        <button className="primary" onClick={() => props.goTab("Record")}>
+          Edit Record
+        </button>
+      </div>
+    );
+  }
   return (
-    <table className="all-fields">
+    <table className="all-fields overview">
       <tbody>
-        {rows
-          .filter(([, v]) => v)
-          .map(([k, v], i) => (
-            <tr key={i}>
-              <th>{k}</th>
-              <td>{v}</td>
-            </tr>
-          ))}
+        {rows.map((r) => (
+          <tr
+            key={r.key}
+            className="overview-row"
+            role="button"
+            tabIndex={0}
+            aria-label={`Edit ${r.label}`}
+            title={`Edit ${r.label}`}
+            onClick={activate(r.tab)}
+            onKeyDown={onKey(r.tab)}
+            data-target={r.tab}
+          >
+            <th scope="row">{r.label}</th>
+            <td>{r.value}</td>
+            <td className="overview-chevron" aria-hidden="true">
+              ›
+            </td>
+          </tr>
+        ))}
       </tbody>
     </table>
   );
@@ -340,7 +399,7 @@ export function ContactDetail(props: {
             goLogins={() => props.setTab("Logins")}
           />
         )}
-        {props.tab === "All Fields" && <AllFields d={d} vault={props.vault} secrets={secrets} />}
+        {props.tab === "Overview" && <OverviewTab d={d} vault={props.vault} secrets={secrets} goTab={props.setTab} />}
       </div>
     </>
   );

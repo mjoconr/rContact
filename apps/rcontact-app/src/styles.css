@@ -651,3 +651,17 @@ button.danger:hover:not(:disabled) { background: #8c1d18; border-color: #8c1d18;
 .lock-update-error { margin: 8px 0 0; font-size: 0.9em; overflow-wrap: anywhere; }
 .lock-update-hint { margin: 8px 0 0; }
 .lock-version { margin-top: 18px; }
+
+/* ---------- Overview tab: scannable summary, tap any row to edit it ---------- */
+table.overview tr.overview-row { cursor: pointer; }
+table.overview tr.overview-row:hover th,
+table.overview tr.overview-row:hover td { background: #f4f1e6; }
+table.overview tr.overview-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+table.overview tr.overview-row:focus-visible th,
+table.overview tr.overview-row:focus-visible td { background: #f4f1e6; }
+table.overview td.overview-chevron { width: 1.4em; padding-left: 2px; padding-right: 6px; text-align: right; color: #a39d88; font-size: 1.25em; line-height: 1.1; user-select: none; }
+table.overview tr.overview-row:hover td.overview-chevron { color: var(--accent); }
+.overview-empty { text-align: center; padding: 40px 16px; }
+.overview-empty p { margin: 0 0 14px; }
+.app.mobile table.overview th,
+.app.mobile table.overview td { padding-top: 10px; padding-bottom: 10px; }
