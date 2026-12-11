@@ -277,6 +277,12 @@ table.stats td:last-child { text-align: right; font-weight: 600; padding-left: 2
   .emergency-sheet { margin: 0; max-width: none; }
 }
 button.quick-unlock { width: 100%; margin-top: 8px; }
+button.quick-unlock.primary { margin-top: 4px; margin-bottom: 8px; }
+.pin-unlock { margin-top: 8px; }
+.pin-input { font-size: 22px; letter-spacing: 0.3em; text-align: center; }
+.remember-quick { align-items: center; gap: 8px; margin: 4px 0 10px; }
+.remember-quick input { width: 22px; height: 22px; flex: none; }
+.security-sub { margin-top: 14px; }
 
 /* ---------- move dialog ---------- */
 .move-warning { background: var(--warn-bg, #fff4d6); border: 1px solid var(--warn-border, #e6c36a); border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-weight: 600; }

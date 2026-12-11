@@ -354,6 +354,7 @@ async fn vault_info(state: State<'_, AppState>) -> CmdResult<Option<VaultInfo>> 
 
 #[tauri::command]
 async fn change_password(
+    app: AppHandle,
     state: State<'_, AppState>,
     old_password: String,
     new_password: String,
@@ -362,7 +363,10 @@ async fn change_password(
     check_new_password(&new)?;
     let mut g = state.vault.lock().await;
     let v = g.as_mut().ok_or("Vault is locked")?;
-    v.change_password(&old, &new).map_err(friendly)
+    v.change_password(&old, &new).map_err(friendly)?;
+    // A new master password turns off every shortcut that skipped the old one
+    // on this device (Quick Unlock / Face ID key and app PIN).
+    quick_unlock::clear_all(&app_data(&app)?, v.vault_id())
 }
 
 // ------------------------------------------------------------------ contacts
@@ -587,8 +591,13 @@ async fn export_vault_backup(state: State<'_, AppState>, dest_path: String) -> C
 struct QuickUnlockStatus {
     /// This build/platform can use Quick Unlock.
     supported: bool,
-    /// Turned on for this vault.
+    /// Device unlock (keychain / Face ID) turned on for this vault.
     enabled: bool,
+    /// An app PIN is set for this vault on this device.
+    pin_enabled: bool,
+    /// What the device prompt is called on this device ("Face ID", "Touch ID",
+    /// "Passcode"), or None when no prompt is shown (desktop keychain).
+    biometric: Option<String>,
 }
 
 fn app_data(app: &AppHandle) -> CmdResult<PathBuf> {
@@ -597,6 +606,57 @@ fn app_data(app: &AppHandle) -> CmdResult<PathBuf> {
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default())
+}
+
+/// Name of the system prompt that guards the stored key on this device.
+#[cfg(mobile)]
+fn device_auth_label(app: &AppHandle) -> Option<String> {
+    use tauri_plugin_biometric::{BiometricExt, BiometryType};
+    match app.biometric().status() {
+        Ok(s) if s.is_available => Some(
+            match s.biometry_type {
+                BiometryType::FaceID => "Face ID",
+                BiometryType::TouchID => "Touch ID",
+                BiometryType::None => "Passcode",
+            }
+            .to_string(),
+        ),
+        // No biometry enrolled: the device passcode still works.
+        _ => Some("Passcode".to_string()),
+    }
+}
+
+#[cfg(not(mobile))]
+fn device_auth_label(_app: &AppHandle) -> Option<String> {
+    None
+}
+
+/// iPhone: show the Face ID prompt (falling back to the device passcode)
+/// before the stored key is read. Enforced here in Rust, so the web view can't
+/// skip it. Desktop: no prompt (the OS keychain is the gate).
+#[cfg(mobile)]
+async fn device_auth(app: &AppHandle, reason: &str) -> CmdResult<()> {
+    use tauri_plugin_biometric::{AuthOptions, BiometricExt};
+    let app = app.clone();
+    let reason = reason.to_string();
+    blocking(move || {
+        app.biometric()
+            .authenticate(
+                reason,
+                AuthOptions {
+                    allow_device_credential: true,
+                    cancel_title: Some("Cancel".into()),
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| format!("Face ID / passcode check didn't complete ({e})."))
+    })
+    .await?
+}
+
+#[cfg(not(mobile))]
+async fn device_auth(_app: &AppHandle, _reason: &str) -> CmdResult<()> {
+    Ok(())
 }
 
 /// Quick Unlock status for a vault file (lock screen) or the open vault (path = None).
@@ -616,14 +676,25 @@ async fn quick_unlock_status(
             .map(|v| v.vault_id().to_string())
             .ok_or("Vault is locked")?,
     };
+    let dir = app_data(&app)?;
+    let supported = quick_unlock::supported();
+    let biometric = if supported {
+        let a = app.clone();
+        blocking(move || device_auth_label(&a)).await?
+    } else {
+        None
+    };
     Ok(QuickUnlockStatus {
-        supported: quick_unlock::supported(),
-        enabled: quick_unlock::enabled_ids(&app_data(&app)?).contains(&id),
+        supported,
+        enabled: quick_unlock::enabled_ids(&dir).contains(&id),
+        pin_enabled: quick_unlock::pin_enabled(&dir, &id),
+        biometric,
     })
 }
 
-/// Turn Quick Unlock on (requires the master password) or off (deletes the
-/// stored key immediately).
+/// Turn Quick Unlock on (requires the master password, and on iPhone a
+/// successful Face ID / passcode check) or off (deletes the stored key
+/// immediately).
 #[tauri::command]
 async fn set_quick_unlock(
     app: AppHandle,
@@ -633,21 +704,23 @@ async fn set_quick_unlock(
 ) -> CmdResult<()> {
     let password = Zeroizing::new(password.unwrap_or_default());
     let dir = app_data(&app)?;
-    with_vault!(state, v => {
-        let id = v.vault_id().to_string();
-        if enabled {
-            // Re-check the master password before storing anything.
-            v.key_bundle().unlock(&password).map_err(friendly)?;
-            quick_unlock::store(&id, &v.export_data_key())?;
-            quick_unlock::set_marker(&dir, &id, true)
-        } else {
-            quick_unlock::set_marker(&dir, &id, false)?;
-            quick_unlock::delete(&id)
-        }
-    })
+    if !enabled {
+        let id = with_vault!(state, v => Ok::<_, String>(v.vault_id().to_string()))?;
+        quick_unlock::set_marker(&dir, &id, false)?;
+        return quick_unlock::delete(&id);
+    }
+    // Re-check the master password before storing anything.
+    let (id, key) = with_vault!(state, v => {
+        v.key_bundle().unlock(&password).map_err(friendly)?;
+        Ok::<_, String>((v.vault_id().to_string(), v.export_data_key()))
+    })?;
+    device_auth(&app, "Turn on Face ID / passcode unlock for rContact").await?;
+    quick_unlock::store(&id, &key)?;
+    quick_unlock::set_marker(&dir, &id, true)
 }
 
-/// Unlock a vault with the key from the OS credential store.
+/// Unlock a vault with the key from the OS credential store (after Face ID /
+/// passcode on iPhone).
 #[tauri::command]
 async fn quick_unlock_vault(
     app: AppHandle,
@@ -659,20 +732,96 @@ async fn quick_unlock_vault(
     if !quick_unlock::enabled_ids(&app_data(&app)?).contains(&id) {
         return Err("Quick Unlock is not turned on for this vault.".into());
     }
+    device_auth(&app, "Unlock your rContact vault").await?;
     state.lock_all().await;
     let v = blocking(move || -> CmdResult<Vault> {
         let key = quick_unlock::load(&id)?;
-        let mut v = Vault::open_with_key(&p, &key).map_err(|e| match e {
-            rcontact_core::Error::WrongPassword => {
-                "The saved Quick Unlock key no longer matches — please use your master password."
-                    .to_string()
-            }
-            other => friendly(other),
-        })?;
-        purge_expired_trash(&mut v);
-        Ok(v)
+        open_with_stored_key(&p, &key)
     })
     .await??;
+    let i = info(&v);
+    state.set_vault(v).await;
+    Ok(i)
+}
+
+fn open_with_stored_key(p: &Path, key: &[u8]) -> CmdResult<Vault> {
+    let mut v = Vault::open_with_key(p, key).map_err(|e| match e {
+        rcontact_core::Error::WrongPassword => {
+            "The saved Quick Unlock key no longer matches — please use your master password."
+                .to_string()
+        }
+        other => friendly(other),
+    })?;
+    purge_expired_trash(&mut v);
+    Ok(v)
+}
+
+/// Set (pin = Some, requires the master password) or remove (pin = None) the
+/// app PIN for the open vault on this device.
+#[tauri::command]
+async fn set_unlock_pin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    password: Option<String>,
+    pin: Option<String>,
+) -> CmdResult<()> {
+    let password = Zeroizing::new(password.unwrap_or_default());
+    let dir = app_data(&app)?;
+    let Some(pin) = pin.map(Zeroizing::new) else {
+        let id = with_vault!(state, v => Ok::<_, String>(v.vault_id().to_string()))?;
+        quick_unlock::set_pin_marker(&dir, &id, false)?;
+        return quick_unlock::delete_pin(&id);
+    };
+    quick_unlock::check_pin(&pin)?;
+    let (id, key) = with_vault!(state, v => {
+        v.key_bundle().unlock(&password).map_err(friendly)?;
+        Ok::<_, String>((v.vault_id().to_string(), v.export_data_key()))
+    })?;
+    let id2 = id.clone();
+    blocking(move || quick_unlock::store_pin(&id2, &pin, &key)).await??;
+    quick_unlock::set_pin_marker(&dir, &id, true)
+}
+
+/// Unlock a vault with its app PIN. Too many wrong PINs delete the PIN.
+#[tauri::command]
+async fn pin_unlock_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    pin: String,
+) -> CmdResult<VaultInfo> {
+    let pin = Zeroizing::new(pin);
+    let p = checked_vault_path(&app, &path)?;
+    let id = Vault::peek_vault_id(&p).map_err(friendly)?;
+    let dir = app_data(&app)?;
+    if !quick_unlock::pin_enabled(&dir, &id) {
+        return Err("PIN unlock is not turned on for this vault.".into());
+    }
+    let id2 = id.clone();
+    let key = blocking(move || -> CmdResult<_> {
+        let bundle = quick_unlock::load_pin_bundle(&id2)?;
+        quick_unlock::unwrap_with_pin(&id2, &pin, &bundle)
+    })
+    .await??;
+    let Some(key) = key else {
+        let used = quick_unlock::record_pin_failure(&dir, &id)?;
+        if used >= quick_unlock::PIN_MAX_ATTEMPTS {
+            quick_unlock::set_pin_marker(&dir, &id, false)?;
+            quick_unlock::delete_pin(&id)?;
+            return Err(
+                "Too many wrong PINs — PIN unlock was turned off. Please use your master password."
+                    .into(),
+            );
+        }
+        let left = quick_unlock::PIN_MAX_ATTEMPTS - used;
+        return Err(format!(
+            "Wrong PIN — {left} attempt{} left before the PIN is turned off.",
+            if left == 1 { "" } else { "s" }
+        ));
+    };
+    quick_unlock::reset_pin_failures(&dir, &id)?;
+    state.lock_all().await;
+    let v = blocking(move || open_with_stored_key(&p, &key)).await??;
     let i = info(&v);
     state.set_vault(v).await;
     Ok(i)
@@ -1080,6 +1229,8 @@ pub fn run() {
             quick_unlock_status,
             set_quick_unlock,
             quick_unlock_vault,
+            set_unlock_pin,
+            pin_unlock_vault,
             copy_secret,
             open_url,
             platform_info,

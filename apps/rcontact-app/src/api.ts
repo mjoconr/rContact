@@ -79,6 +79,9 @@ export interface Backend {
   quickUnlockStatus(path: string | null): Promise<QuickUnlockStatus>;
   setQuickUnlock(enabled: boolean, password: string | null): Promise<void>;
   quickUnlockVault(path: string): Promise<VaultInfo>;
+  /** Set (pin given, needs the master password) or remove (pin null) the app PIN of the open vault. */
+  setUnlockPin(password: string | null, pin: string | null): Promise<void>;
+  pinUnlockVault(path: string, pin: string): Promise<VaultInfo>;
   /** Version of the running app. */
   /** Desktop or mobile build (iPhone/Android hide desktop-only features). */
   platformInfo(): Promise<PlatformInfo>;
@@ -165,6 +168,8 @@ function createTauriBackend(): Backend {
     quickUnlockStatus: (path) => call("quick_unlock_status", { path }),
     setQuickUnlock: (enabled, password) => call("set_quick_unlock", { enabled, password }),
     quickUnlockVault: (path) => call("quick_unlock_vault", { path }),
+    setUnlockPin: (password, pin) => call("set_unlock_pin", { password, pin }),
+    pinUnlockVault: (path, pin) => call("pin_unlock_vault", { path, pin }),
     platformInfo: () => call("platform_info"),
     appVersion: () => call("app_version"),
     checkForUpdate: () => call("check_for_update"),

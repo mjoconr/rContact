@@ -389,12 +389,18 @@ export function createMockBackend(): Backend {
     exportBackup: async () => {
       throw "Encrypted backups need the desktop app (this is the browser preview).";
     },
-    quickUnlockStatus: async () => ({ supported: false, enabled: false }),
+    quickUnlockStatus: async () => ({ supported: false, enabled: false, pin_enabled: false, biometric: null }),
     setQuickUnlock: async () => {
       throw "Quick Unlock needs the desktop app (this is the browser preview).";
     },
     quickUnlockVault: async () => {
       throw "Quick Unlock needs the desktop app (this is the browser preview).";
+    },
+    setUnlockPin: async () => {
+      throw "PIN unlock needs the desktop or iPhone app (this is the browser preview).";
+    },
+    pinUnlockVault: async () => {
+      throw "PIN unlock needs the desktop or iPhone app (this is the browser preview).";
     },
     platformInfo: async () => ({ kind: "desktop", os: "browser", mobile: false }),
     appVersion: async () => "0.0.0-preview",

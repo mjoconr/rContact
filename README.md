@@ -259,17 +259,25 @@ password by hand**. It never prints the password or any vault contents.
 
 ### Quick Unlock (optional)
 
-**⚙ Settings → Quick Unlock** (enter the master password once) stores the
-vault's key in the operating system's credential store so the lock screen shows
-**⚡ Quick Unlock**. Turning it off deletes the stored key immediately. The
-master password always still works.
+**⚙ Settings → Quick Unlock** (on iPhone: **Security — Face ID & PIN**; enter
+the master password once) stores the vault's key in the operating system's
+credential store so the lock screen shows **⚡ Quick Unlock** (iPhone: **Unlock
+with Face ID / Passcode**). Turning it off deletes the stored key immediately.
+On iPhone you can also tick **Unlock with Face ID / Passcode next time** on the
+lock screen. The master password always still works.
+
+**App PIN (optional).** A 4–12 digit PIN just for rContact. The PIN is never
+stored: the vault key is wrapped with Argon2id(PIN) and kept in the same
+credential store. Five wrong PINs delete it and the master password is needed.
+
+Changing the master password turns off Quick Unlock and the PIN on that device.
 
 | Platform | Where the key is kept | Status |
 |---|---|---|
 | macOS | Login Keychain | Compiles in CI; **not yet tested on a Mac**. No Touch ID prompt yet — access is protected by your macOS login/Keychain. |
 | Windows | Credential Manager | Compiles in CI; **not yet tested on Windows**. No Windows Hello prompt yet — protected by your Windows login. |
 | Linux | Secret Service (GNOME Keyring, KWallet) | Built and unit-tested; on machines without a keyring daemon it shows a friendly "keychain isn't available" message. |
-| iPhone | — | **Not wired up yet.** `tauri-plugin-biometric` is included and registered in mobile builds so Face ID can gate a stored key later (needs `NSFaceIDUsageDescription` in `Info.plist`). |
+| iPhone | Keychain, `WhenUnlockedThisDeviceOnly` (never iCloud Keychain or backups to another phone) | Face ID with **device passcode fallback** (`tauri-plugin-biometric`, `allowDeviceCredential`), checked in Rust before the key is read. Needs `NSFaceIDUsageDescription` (in `src-tauri/Info.ios.plist`). **Not yet tested on a real iPhone.** |
 
 Anyone who can sign in to your computer account could use Quick Unlock, so only
 turn it on for a device that is yours alone.
@@ -628,7 +636,7 @@ rContact/
 
 ## Roadmap
 
-- Face ID on iPhone, and Touch ID / Windows Hello prompts in front of Quick Unlock.
+- Touch ID / Windows Hello prompts in front of Quick Unlock on desktop.
 - Testing Quick Unlock on real macOS and Windows hardware.
 - Changing the master password on one device doesn't yet update other devices'
   copies (they keep working with the old password until re-joined).

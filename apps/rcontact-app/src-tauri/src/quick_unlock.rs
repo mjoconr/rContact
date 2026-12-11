@@ -1,31 +1,61 @@
 //! "Quick Unlock": keep a vault's data key in the operating system's credential
-//! store so the vault can be opened without typing the master password.
+//! store so the vault can be opened without typing the master password, plus an
+//! optional app PIN.
 //!
 //! | Platform | Store | Extra gate |
 //! |---|---|---|
 //! | macOS   | login Keychain (`keyring` apple-native) | Keychain access control of the signed app; no Touch ID prompt yet |
 //! | Windows | Credential Manager (`keyring` windows-native) | tied to the Windows user login; no Windows Hello prompt yet |
 //! | Linux   | Secret Service (GNOME Keyring / KWallet) over D-Bus | none; gracefully unavailable when no keyring daemon runs |
-//! | iOS     | not compiled in this build — see README for the planned Face ID hook | — |
+//! | iOS     | data-protection Keychain, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (`security-framework`) | Face ID with device-passcode fallback (`tauri-plugin-biometric`, checked in Rust before the key is read) |
 //!
-//! The key is stored **only** after the user turns Quick Unlock on (which
-//! requires the master password) and is deleted as soon as it is turned off.
-//! A small, non-secret marker file in the app data folder remembers which
-//! vault ids have it enabled, so the lock screen can show the button without
-//! touching the credential store.
+//! The master password stays the root of trust: the vault file itself is still
+//! only openable with the Argon2id-wrapped key bundle or the raw data key.
+//!
+//! * **Device unlock** (`vault-key:<id>`): the raw 32-byte data key, base64.
+//! * **App PIN** (`vault-pin:<id>`): a [`KeyBundle`] that wraps the data key
+//!   with Argon2id(PIN) — the PIN itself is never stored. After
+//!   [`PIN_MAX_ATTEMPTS`] wrong PINs the PIN item is deleted and the master
+//!   password is required again.
+//!
+//! Secrets are stored **only** after the user turns the feature on (which
+//! requires the master password) and are deleted as soon as it is turned off
+//! or the master password changes. Small, non-secret marker files in the app
+//! data folder remember which vault ids have it enabled, so the lock screen can
+//! show the right buttons without touching the credential store.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Service name used in the OS credential store (desktop builds only).
-#[cfg(desktop)]
+use rcontact_core::crypto::{KdfParams, KeyBundle, SecretKey};
+use zeroize::Zeroizing;
+
+/// Service name used in the OS credential store.
+#[cfg(any(desktop, target_os = "ios"))]
 pub const SERVICE: &str = "io.github.mjoconr.rcontact";
+
+/// Wrong PINs allowed before the stored PIN is wiped.
+pub const PIN_MAX_ATTEMPTS: u32 = 5;
+pub const PIN_MIN_DIGITS: usize = 4;
+pub const PIN_MAX_DIGITS: usize = 12;
 
 fn marker_path(dir: &Path) -> PathBuf {
     dir.join("quick_unlock.json")
 }
 
-/// Vault ids with Quick Unlock turned on (non-secret).
+fn pin_marker_path(dir: &Path) -> PathBuf {
+    dir.join("quick_unlock_pin.json")
+}
+
+fn key_account(vault_id: &str) -> String {
+    format!("vault-key:{vault_id}")
+}
+
+fn pin_account(vault_id: &str) -> String {
+    format!("vault-pin:{vault_id}")
+}
+
+/// Vault ids with Quick Unlock (device unlock) turned on (non-secret).
 pub fn enabled_ids(dir: &Path) -> BTreeSet<String> {
     std::fs::read(marker_path(dir))
         .ok()
@@ -44,22 +74,174 @@ pub fn set_marker(dir: &Path, vault_id: &str, enabled: bool) -> Result<(), Strin
     std::fs::write(marker_path(dir), json).map_err(|e| e.to_string())
 }
 
+/// Vault id → wrong PIN attempts so far, for vaults with an app PIN (non-secret).
+fn pin_markers(dir: &Path) -> BTreeMap<String, u32> {
+    std::fs::read(pin_marker_path(dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_pin_markers(dir: &Path, m: &BTreeMap<String, u32>) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(m).map_err(|e| e.to_string())?;
+    std::fs::write(pin_marker_path(dir), json).map_err(|e| e.to_string())
+}
+
+pub fn pin_enabled(dir: &Path, vault_id: &str) -> bool {
+    pin_markers(dir).contains_key(vault_id)
+}
+
+/// Turn the PIN marker on (attempts reset to 0) or off.
+pub fn set_pin_marker(dir: &Path, vault_id: &str, enabled: bool) -> Result<(), String> {
+    let mut m = pin_markers(dir);
+    if enabled {
+        m.insert(vault_id.to_string(), 0);
+    } else {
+        m.remove(vault_id);
+    }
+    write_pin_markers(dir, &m)
+}
+
+/// Count a wrong PIN; returns the attempts used so far.
+pub fn record_pin_failure(dir: &Path, vault_id: &str) -> Result<u32, String> {
+    let mut m = pin_markers(dir);
+    let n = m.entry(vault_id.to_string()).or_insert(0);
+    *n += 1;
+    let used = *n;
+    write_pin_markers(dir, &m)?;
+    Ok(used)
+}
+
+pub fn reset_pin_failures(dir: &Path, vault_id: &str) -> Result<(), String> {
+    let mut m = pin_markers(dir);
+    if let Some(n) = m.get_mut(vault_id) {
+        if *n != 0 {
+            *n = 0;
+            write_pin_markers(dir, &m)?;
+        }
+    }
+    Ok(())
+}
+
+/// A PIN must be 4–12 digits.
+pub fn check_pin(pin: &str) -> Result<(), String> {
+    let ok = pin.chars().all(|c| c.is_ascii_digit())
+        && (PIN_MIN_DIGITS..=PIN_MAX_DIGITS).contains(&pin.len());
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "The PIN must be {PIN_MIN_DIGITS}–{PIN_MAX_DIGITS} digits (6 or more is recommended)."
+        ))
+    }
+}
+
 /// Whether this build can use Quick Unlock at all.
 pub fn supported() -> bool {
     cfg!(any(
         target_os = "macos",
         target_os = "windows",
-        target_os = "linux"
+        target_os = "linux",
+        target_os = "ios"
     ))
 }
+
+// ------------------------------------------------------------------ device key
+
+pub fn store(vault_id: &str, key: &[u8]) -> Result<(), String> {
+    let encoded = Zeroizing::new(rcontact_core::crypto::b64(key));
+    imp::put(&key_account(vault_id), &encoded)
+}
+
+pub fn load(vault_id: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    let s = imp::get(&key_account(vault_id))?;
+    rcontact_core::crypto::unb64(&s)
+        .map(Zeroizing::new)
+        .map_err(|_| {
+            "Stored Quick Unlock key is damaged — please turn Quick Unlock off and on again.".into()
+        })
+}
+
+pub fn delete(vault_id: &str) -> Result<(), String> {
+    imp::del(&key_account(vault_id))
+}
+
+// ------------------------------------------------------------------ app PIN
+
+fn pin_bundle_id(vault_id: &str) -> String {
+    // Domain-separates the PIN wrapping from the master-password key bundle.
+    format!("pin:{vault_id}")
+}
+
+/// Wrap `key` with Argon2id(`pin`) into a storable JSON bundle.
+pub fn wrap_with_pin(
+    vault_id: &str,
+    pin: &str,
+    key: &[u8],
+    kdf: KdfParams,
+) -> Result<String, String> {
+    let dek = SecretKey::from_bytes(key).map_err(|e| e.to_string())?;
+    let bundle =
+        KeyBundle::create(&pin_bundle_id(vault_id), pin, kdf, &dek).map_err(|e| e.to_string())?;
+    serde_json::to_string(&bundle).map_err(|e| e.to_string())
+}
+
+/// Unwrap a PIN bundle. `Ok(None)` means a wrong PIN.
+pub fn unwrap_with_pin(
+    vault_id: &str,
+    pin: &str,
+    bundle_json: &str,
+) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    let bundle: KeyBundle = serde_json::from_str(bundle_json)
+        .map_err(|_| "Stored PIN data is damaged — please set the PIN again.".to_string())?;
+    if bundle.vault_id != pin_bundle_id(vault_id) {
+        return Err("Stored PIN data belongs to another vault — please set the PIN again.".into());
+    }
+    match bundle.unlock(pin) {
+        Ok(k) => Ok(Some(Zeroizing::new(k.as_bytes().to_vec()))),
+        Err(rcontact_core::Error::WrongPassword) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn store_pin(vault_id: &str, pin: &str, key: &[u8]) -> Result<(), String> {
+    let json = Zeroizing::new(wrap_with_pin(vault_id, pin, key, KdfParams::recommended())?);
+    imp::put(&pin_account(vault_id), &json)
+}
+
+pub fn load_pin_bundle(vault_id: &str) -> Result<Zeroizing<String>, String> {
+    imp::get(&pin_account(vault_id)).map_err(|e| {
+        if e.contains("not found") {
+            "PIN unlock data not found — please use your master password.".into()
+        } else {
+            e
+        }
+    })
+}
+
+pub fn delete_pin(vault_id: &str) -> Result<(), String> {
+    imp::del(&pin_account(vault_id))
+}
+
+/// Remove every Quick Unlock secret and marker for a vault (master password
+/// change, vault removal, "turn off").
+pub fn clear_all(dir: &Path, vault_id: &str) -> Result<(), String> {
+    set_marker(dir, vault_id, false)?;
+    set_pin_marker(dir, vault_id, false)?;
+    let a = delete(vault_id);
+    let b = delete_pin(vault_id);
+    a.and(b)
+}
+
+// ------------------------------------------------------------------ stores
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod imp {
     use super::SERVICE;
     use zeroize::Zeroizing;
 
-    fn entry(vault_id: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(SERVICE, &format!("vault-key:{vault_id}")).map_err(friendly)
+    fn entry(account: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(SERVICE, account).map_err(friendly)
     }
 
     fn friendly(e: keyring::Error) -> String {
@@ -76,47 +258,105 @@ mod imp {
         }
     }
 
-    pub fn store(vault_id: &str, key: &[u8]) -> Result<(), String> {
-        let encoded = Zeroizing::new(rcontact_core::crypto::b64(key));
-        entry(vault_id)?.set_password(&encoded).map_err(friendly)
+    pub fn put(account: &str, value: &str) -> Result<(), String> {
+        entry(account)?.set_password(value).map_err(friendly)
     }
 
-    pub fn load(vault_id: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-        let s = Zeroizing::new(entry(vault_id)?.get_password().map_err(friendly)?);
-        rcontact_core::crypto::unb64(&s)
-            .map(Zeroizing::new)
-            .map_err(|_| {
-                "Stored Quick Unlock key is damaged — please turn Quick Unlock off and on again."
-                    .into()
-            })
+    pub fn get(account: &str) -> Result<Zeroizing<String>, String> {
+        Ok(Zeroizing::new(
+            entry(account)?.get_password().map_err(friendly)?,
+        ))
     }
 
-    pub fn delete(vault_id: &str) -> Result<(), String> {
-        match entry(vault_id)?.delete_credential() {
+    pub fn del(account: &str) -> Result<(), String> {
+        match entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(friendly(e)),
         }
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+/// iOS: generic-password items in the data-protection Keychain, readable only
+/// while the iPhone is unlocked and never migrated to another device (not in
+/// iCloud Keychain, not restored from backups to a different phone).
+#[cfg(target_os = "ios")]
+mod imp {
+    use super::SERVICE;
+    use security_framework::access_control::{ProtectionMode, SecAccessControl};
+    use security_framework::passwords::{
+        delete_generic_password_options, generic_password, set_generic_password_options,
+        PasswordOptions,
+    };
+    use zeroize::Zeroizing;
+
+    /// `errSecItemNotFound`
+    const ITEM_NOT_FOUND: i32 = -25300;
+
+    fn opts(account: &str) -> PasswordOptions {
+        let mut o = PasswordOptions::new_generic_password(SERVICE, account);
+        o.set_access_synchronized(Some(false));
+        o
+    }
+
+    fn friendly(e: security_framework::base::Error) -> String {
+        if e.code() == ITEM_NOT_FOUND {
+            "Quick Unlock key not found — please unlock with your master password.".into()
+        } else {
+            format!("iPhone Keychain error {}: {e}", e.code())
+        }
+    }
+
+    pub fn put(account: &str, value: &str) -> Result<(), String> {
+        // Delete first so the new item always gets this-device-only protection
+        // (an update would keep an old item's accessibility class).
+        del(account)?;
+        let ac = SecAccessControl::create_with_protection(
+            Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly),
+            0,
+        )
+        .map_err(friendly)?;
+        let mut o = opts(account);
+        o.set_access_control(ac);
+        set_generic_password_options(value.as_bytes(), o).map_err(friendly)
+    }
+
+    pub fn get(account: &str) -> Result<Zeroizing<String>, String> {
+        let bytes = Zeroizing::new(generic_password(opts(account)).map_err(friendly)?);
+        String::from_utf8(bytes.to_vec())
+            .map(Zeroizing::new)
+            .map_err(|_| "Stored Quick Unlock data is damaged.".to_string())
+    }
+
+    pub fn del(account: &str) -> Result<(), String> {
+        match delete_generic_password_options(opts(account)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == ITEM_NOT_FOUND => Ok(()),
+            Err(e) => Err(friendly(e)),
+        }
+    }
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "ios"
+)))]
 mod imp {
     use zeroize::Zeroizing;
 
     const MSG: &str = "Quick Unlock isn't available in this build yet.";
 
-    pub fn store(_vault_id: &str, _key: &[u8]) -> Result<(), String> {
+    pub fn put(_account: &str, _value: &str) -> Result<(), String> {
         Err(MSG.into())
     }
-    pub fn load(_vault_id: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    pub fn get(_account: &str) -> Result<Zeroizing<String>, String> {
         Err(MSG.into())
     }
-    pub fn delete(_vault_id: &str) -> Result<(), String> {
+    pub fn del(_account: &str) -> Result<(), String> {
         Ok(())
     }
 }
-
-pub use imp::{delete, load, store};
 
 #[cfg(test)]
 mod tests {
@@ -133,6 +373,51 @@ mod tests {
         assert_eq!(ids.into_iter().collect::<Vec<_>>(), vec!["b".to_string()]);
         let raw = std::fs::read_to_string(d.path().join("quick_unlock.json")).unwrap();
         assert!(!raw.contains("key"), "marker holds ids only");
+    }
+
+    #[test]
+    fn pin_marker_counts_and_resets() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!pin_enabled(d.path(), "v"));
+        set_pin_marker(d.path(), "v", true).unwrap();
+        assert!(pin_enabled(d.path(), "v"));
+        assert_eq!(record_pin_failure(d.path(), "v").unwrap(), 1);
+        assert_eq!(record_pin_failure(d.path(), "v").unwrap(), 2);
+        reset_pin_failures(d.path(), "v").unwrap();
+        assert_eq!(record_pin_failure(d.path(), "v").unwrap(), 1);
+        set_pin_marker(d.path(), "v", false).unwrap();
+        assert!(!pin_enabled(d.path(), "v"));
+        // The marker never holds secrets.
+        let raw = std::fs::read_to_string(d.path().join("quick_unlock_pin.json")).unwrap();
+        assert!(!raw.contains("wrapped"));
+    }
+
+    #[test]
+    fn pin_rules() {
+        assert!(check_pin("1234").is_ok());
+        assert!(check_pin("123456789012").is_ok());
+        assert!(check_pin("123").is_err());
+        assert!(check_pin("1234567890123").is_err());
+        assert!(check_pin("12a4").is_err());
+        assert!(check_pin("").is_err());
+        assert!(check_pin("١٢٣٤").is_err(), "non-ASCII digits rejected");
+    }
+
+    #[test]
+    fn pin_wrap_round_trip() {
+        let key = [7u8; 32];
+        let json = wrap_with_pin("v1", "246810", &key, KdfParams::insecure_for_tests()).unwrap();
+        assert!(!json.contains("246810"), "PIN is never stored");
+        let k = unwrap_with_pin("v1", "246810", &json)
+            .unwrap()
+            .expect("right PIN");
+        assert_eq!(&k[..], &key);
+        assert!(unwrap_with_pin("v1", "000000", &json).unwrap().is_none());
+        assert!(
+            unwrap_with_pin("v2", "246810", &json).is_err(),
+            "bound to its vault"
+        );
+        assert!(unwrap_with_pin("v1", "246810", "{oops").is_err());
     }
 
     /// Exercises the real OS store when one is available; on headless CI with

@@ -211,17 +211,44 @@ export function SettingsDialog(props: {
   const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
   const [quickPw, setQuickPw] = useState("");
   const [quickMsg, setQuickMsg] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [newPin2, setNewPin2] = useState("");
   const [pairing, setPairing] = useState<"pair" | "connect" | null>(null);
   useEffect(() => {
     backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
   }, []);
+  const reloadQuick = () => backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
+  const deviceName = quick?.biometric
+    ? quick.biometric === "Passcode"
+      ? "iPhone passcode"
+      : `${quick.biometric} / Passcode`
+    : "Quick Unlock";
   const setQuickUnlock = async (enabled: boolean) => {
     setQuickMsg("");
     try {
       await backend.setQuickUnlock(enabled, enabled ? quickPw : null);
       setQuickPw("");
-      setQuick({ supported: true, enabled });
-      setQuickMsg(enabled ? "Quick Unlock is on for this vault on this device." : "Quick Unlock is off — the stored key was deleted.");
+      await reloadQuick();
+      setQuickMsg(
+        enabled ? `${deviceName} unlock is on for this vault on this device.` : `${deviceName} unlock is off — the stored key was deleted.`,
+      );
+    } catch (e) {
+      setQuickMsg(errorText(e));
+    }
+  };
+  const setAppPin = async (on: boolean) => {
+    setQuickMsg("");
+    if (on) {
+      if (!/^\d{4,12}$/.test(newPin)) return setQuickMsg("The PIN must be 4–12 digits (6 or more is recommended).");
+      if (newPin !== newPin2) return setQuickMsg("The two PINs don't match.");
+    }
+    try {
+      await backend.setUnlockPin(on ? quickPw : null, on ? newPin : null);
+      setQuickPw("");
+      setNewPin("");
+      setNewPin2("");
+      await reloadQuick();
+      setQuickMsg(on ? "App PIN is set for this vault on this device." : "App PIN removed.");
     } catch (e) {
       setQuickMsg(errorText(e));
     }
@@ -298,7 +325,12 @@ export function SettingsDialog(props: {
     setErr("");
     try {
       await backend.changePassword(oldPw, pw);
-      setMsg("Master password changed.");
+      setMsg(
+        quick?.enabled || quick?.pin_enabled
+          ? `Master password changed. ${deviceName} and PIN unlock were turned off on this device — turn them on again under Security.`
+          : "Master password changed.",
+      );
+      reloadQuick();
       setOldPw("");
       setPw("");
       setPw2("");
@@ -360,22 +392,74 @@ export function SettingsDialog(props: {
       </div>
       {quick?.supported && (
         <>
-          <h3>Quick Unlock</h3>
+          <h3>{mobileApp ? "Security — Face ID & PIN" : "Quick Unlock"}</h3>
           <p className="hint">
-            Open this vault on this device without typing the master password. The vault key is kept in your system's
-            keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this
-            computer account could open the vault — only turn this on for a device you alone use.
+            {mobileApp
+              ? `Open this vault without typing the master password. The vault key is kept in this iPhone's Keychain (this device only — never iCloud or backups) and is only released after ${deviceName}. Your master password still works and is needed after a password change.`
+              : "Open this vault on this device without typing the master password. The vault key is kept in your system's keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this computer account could open the vault — only turn this on for a device you alone use."}
           </p>
-          {quick.enabled ? (
+          {!(quick.enabled && quick.pin_enabled) && (
+            <Field
+              label="Master password (to turn unlock shortcuts on)"
+              type="password"
+              value={quickPw}
+              onChange={setQuickPw}
+              autoComplete="current-password"
+            />
+          )}
+          <div className="security-sub">
+            <strong>{mobileApp ? `Unlock with ${deviceName}` : "Quick Unlock"}</strong> — {quick.enabled ? "On" : "Off"}
+          </div>
+          <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+            {quick.enabled ? (
+              <button onClick={() => setQuickUnlock(false)}>Turn {deviceName} Unlock Off</button>
+            ) : (
+              <button onClick={() => setQuickUnlock(true)} disabled={!quickPw}>
+                Turn {deviceName} Unlock On
+              </button>
+            )}
+          </div>
+          <div className="security-sub">
+            <strong>App PIN</strong> — {quick.pin_enabled ? "Set" : "Off"}
+          </div>
+          <p className="hint">
+            An optional 4–12 digit PIN just for rContact. Five wrong PINs turn it off and the master password is needed.
+          </p>
+          {quick.pin_enabled ? (
             <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-              <button onClick={() => setQuickUnlock(false)}>Turn Quick Unlock Off</button>
+              <button onClick={() => setAppPin(false)}>Remove App PIN</button>
             </div>
           ) : (
             <>
-              <Field label="Master password (to turn Quick Unlock on)" type="password" value={quickPw} onChange={setQuickPw} />
+              <label className="field">
+                <span className="field-label">New PIN</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="off"
+                  maxLength={12}
+                  className="pin-input"
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value.replace(/\D+/g, ""))}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Repeat PIN</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="off"
+                  maxLength={12}
+                  className="pin-input"
+                  value={newPin2}
+                  onChange={(e) => setNewPin2(e.target.value.replace(/\D+/g, ""))}
+                />
+              </label>
               <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-                <button onClick={() => setQuickUnlock(true)} disabled={!quickPw}>
-                  Turn Quick Unlock On
+                <button onClick={() => setAppPin(true)} disabled={!quickPw || newPin.length < 4}>
+                  Set App PIN
                 </button>
               </div>
             </>

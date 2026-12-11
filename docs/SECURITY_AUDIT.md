@@ -109,7 +109,14 @@ in `libsqlite3-sys` 0.30; the MSRV is now Rust 1.89.
   (`openssl rand -hex 32`) and put the server behind a TLS proxy.
 - Plaintext shown in the UI lives in the web view's JS heap and can't be
   zeroized. Passwords sent over IPC are copied by Tauri's serializer.
-- Quick Unlock = whoever can unlock the OS account can open that vault.
+- Quick Unlock = whoever can unlock the OS account can open that vault. On
+  iPhone the key is a `WhenUnlockedThisDeviceOnly` Keychain item and Rust
+  requires a Face ID / device-passcode check before reading it, so anyone who
+  knows the iPhone passcode can open the vault on that phone.
+- App PIN: the key is wrapped with Argon2id(PIN); a 4–6 digit PIN is weak
+  against offline guessing if the stored bundle is extracted from the
+  credential store, so the 5-try limit (kept in a plain app-data file) only
+  slows on-device guessing. Prefer 6+ digits.
 - Passphrase mode uses a 432-word list (~8.75 bits/word): the default
   4 words + digit is ≈ 40 bits. Use 6+ words, or the random mode (16 chars
   ≈ 95 bits), for anything important.

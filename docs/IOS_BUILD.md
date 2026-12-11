@@ -86,9 +86,15 @@ it **Scan Setup QR** fails immediately with "NSCameraUsageDescription is not in
 the app Info.plist". The camera is used only while the scan screen is open.
 Because `gen/apple` is git-ignored, redo this after every `tauri ios init`.
 
-Note: the biometric plugin is registered, but iPhone **Quick Unlock** is not
-wired up yet (see the README's Quick Unlock table). The master password is
-still how you unlock on iPhone.
+`src-tauri/Info.ios.plist` already holds both keys and the Tauri CLI merges it
+into the generated `Info.plist` on `tauri ios build/dev`; if a prompt still
+fails, check the keys made it into `gen/apple/<app>_iOS/Info.plist`.
+
+**Face ID / PIN unlock.** After unlocking once with the master password, turn
+on **⚙ Settings → Security — Face ID & PIN** (or tick *Unlock with Face ID /
+Passcode next time* on the lock screen). The vault key goes into the iPhone
+Keychain as a this-device-only item and is released only after Face ID or the
+iPhone passcode. An optional app PIN can be set there too.
 
 ## 5. Set up a new iPhone with the QR code
 
@@ -147,7 +153,7 @@ To produce an `.ipa` without opening Xcode, see
 | Import `.MDB` | No — desktop only (the entry points are hidden on iPhone) |
 | Export Encrypted Backup (save dialog) | Hidden on iPhone — use sync or a desktop backup |
 | Auto-update from GitHub Releases | No — updates come through TestFlight / the App Store |
-| Quick Unlock / Face ID | Not wired up yet |
+| Quick Unlock: Face ID / passcode, optional app PIN | Yes (first real-device test pending) |
 
 ## Troubleshooting
 

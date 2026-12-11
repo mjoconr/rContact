@@ -342,7 +342,12 @@ export interface ShareTarget {
 
 export interface QuickUnlockStatus {
   supported: boolean;
+  /** Device unlock (system keychain; Face ID / passcode on iPhone) is on. */
   enabled: boolean;
+  /** An app PIN is set for this vault on this device. */
+  pin_enabled: boolean;
+  /** Name of the device prompt ("Face ID", "Touch ID", "Passcode"); null on desktop. */
+  biometric: string | null;
 }
 
 /** Kind of build (from the Rust `platform_info` command). */

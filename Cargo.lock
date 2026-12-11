@@ -3996,6 +3996,7 @@ dependencies = [
  "qrcode",
  "rcontact-core",
  "rcontact-import",
+ "security-framework 3.7.0",
  "serde",
  "serde_json",
  "tauri",

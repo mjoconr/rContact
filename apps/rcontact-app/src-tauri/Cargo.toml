@@ -42,6 +42,11 @@ rcontact-import.workspace = true
 tauri-plugin-barcode-scanner = "2"
 tauri-plugin-biometric = "2"
 
+# iPhone Quick Unlock: the vault key lives in the iOS data-protection Keychain
+# as a this-device-only item (never in iCloud Keychain or backups).
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = "3"
+
 # "Quick Unlock": the vault key is kept in the OS credential store only when the
 # user turns it on. iOS/Android builds don't include it (see README).
 [target.'cfg(target_os = "macos")'.dependencies]
