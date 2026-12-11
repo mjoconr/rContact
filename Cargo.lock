@@ -3989,7 +3989,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "rcontact-app"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.22.1",
  "keyring",
@@ -4015,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "rcontact-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -4039,7 +4039,7 @@ dependencies = [
 
 [[package]]
 name = "rcontact-import"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "clap",
  "csv",
@@ -4055,7 +4055,7 @@ dependencies = [
 
 [[package]]
 name = "rcontact-sync-server"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
