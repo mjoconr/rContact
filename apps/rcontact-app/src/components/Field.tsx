@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Address, LabeledValue } from "../types";
 import { emptyAddress } from "../types";
 
@@ -35,6 +36,35 @@ export function Field(props: {
         />
       )}
     </label>
+  );
+}
+
+/** Sync token input with a compact "Paste" button (clipboard text, whitespace stripped). */
+export function TokenField(props: { label: string; value: string; onChange: (v: string) => void }) {
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
+  const paste = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).replace(/\s+/g, "");
+      if (!text) {
+        setNote({ text: "The clipboard is empty.", bad: true });
+        return;
+      }
+      props.onChange(text);
+      setNote({ text: "Pasted from clipboard.", bad: false });
+    } catch {
+      setNote({ text: "Couldn't read the clipboard — allow paste access, or paste into the field with Ctrl/⌘+V.", bad: true });
+    }
+  };
+  return (
+    <div className="token-field">
+      <div className="token-field-row">
+        <Field label={props.label} type="password" value={props.value} onChange={(v) => { props.onChange(v); setNote(null); }} />
+        <button type="button" className="token-paste" onClick={paste} title="Paste the token from the clipboard">
+          Paste
+        </button>
+      </div>
+      {note && <p className={note.bad ? "error" : "ok"} style={{ margin: "0 0 8px", fontSize: "0.85em" }}>{note.text}</p>}
+    </div>
   );
 }
 

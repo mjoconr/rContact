@@ -10,7 +10,7 @@ import type {
   UpdateStatus,
   VaultInfo,
 } from "../types";
-import { Field } from "./Field";
+import { Field, TokenField } from "./Field";
 import { useIsMobileApp } from "../hooks";
 import { Modal } from "./Modal";
 import { ConnectVaultDialog, PairDeviceDialog } from "./Pairing";
@@ -164,7 +164,7 @@ export function JoinDialog(props: { onClose: () => void; onJoined: (v: VaultInfo
     setBusy(true);
     setErr("");
     try {
-      props.onJoined(await backend.joinVault(url.trim(), token.trim(), vaultId.trim(), pw, name.trim() || "Synced vault"));
+      props.onJoined(await backend.joinVault(url.trim(), token.replace(/\s+/g, ""), vaultId.trim(), pw, name.trim() || "Synced vault"));
     } catch (e) {
       setErr(errorText(e));
     } finally {
@@ -175,7 +175,7 @@ export function JoinDialog(props: { onClose: () => void; onJoined: (v: VaultInfo
     <Modal title="Add a synced vault to this device" onClose={props.onClose}>
       <p className="hint">Copy these from Settings → Sync on a device that already has the vault.</p>
       <Field label="Sync server address" value={url} onChange={setUrl} />
-      <Field label="Sync token" type="password" value={token} onChange={setToken} />
+      <TokenField label="Sync token" value={token} onChange={setToken} />
       <Field label="Vault ID" value={vaultId} onChange={setVaultId} />
       <Field label="Name on this device" value={name} onChange={setName} />
       <Field label="Master password" type="password" value={pw} onChange={setPw} autoComplete="current-password" />
@@ -284,7 +284,7 @@ export function SettingsDialog(props: {
   const saveSync = async () => {
     setErr("");
     try {
-      await backend.setSyncConfig(url.trim(), token.trim());
+      await backend.setSyncConfig(url.trim(), token.replace(/\s+/g, ""));
       await reloadSync();
       setMsg("Sync settings saved.");
       props.onSaved();
@@ -313,9 +313,8 @@ export function SettingsDialog(props: {
         Everything is encrypted on this device before it is sent. The server only ever stores scrambled data.
       </p>
       <Field label="Sync server address" value={url} onChange={setUrl} placeholder="https://sync.example.com" />
-      <Field
+      <TokenField
         label={cfg?.has_token ? "Sync token (leave empty to keep current)" : "Sync token"}
-        type="password"
         value={token}
         onChange={setToken}
       />

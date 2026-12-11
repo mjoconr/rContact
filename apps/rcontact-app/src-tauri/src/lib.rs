@@ -765,7 +765,7 @@ async fn set_sync_config(
         let token = if token.trim().is_empty() {
             v.sync_config().map_err(friendly)?.map(|c| c.token.clone()).unwrap_or_default()
         } else {
-            token.trim().to_string()
+            sync::sanitize_sync_token(&token).map_err(friendly)?
         };
         if token.is_empty() {
             return Err("Please enter the sync token.".into());
@@ -807,7 +807,7 @@ async fn join_vault(
     }
     let cfg = SyncConfig {
         server_url: server_url.trim().trim_end_matches('/').to_string(),
-        token: token.trim().to_string(),
+        token: sync::sanitize_sync_token(&token).map_err(friendly)?,
     };
     join_remote(
         &app,
@@ -961,7 +961,10 @@ async fn apply_pairing_code(state: State<'_, AppState>, code: String) -> CmdResu
         if p.vault_id != v.vault_id() {
             return Err("This setup code is for a different vault. To add that vault to this device, lock this one and use “Connect to an existing vault” on the lock screen.".into());
         }
-        let cfg = SyncConfig { server_url: p.server_url.clone(), token: p.token.clone() };
+        let cfg = SyncConfig {
+            server_url: p.server_url.clone(),
+            token: sync::sanitize_sync_token(&p.token).map_err(friendly)?,
+        };
         SyncClient::from_config(&cfg).map_err(friendly)?;
         v.set_sync_config(&cfg).map_err(friendly)
     })

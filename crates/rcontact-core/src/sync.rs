@@ -103,6 +103,7 @@ impl SyncClient {
     pub fn new(base_url: &str, token: &str) -> Result<Self> {
         let base_url = base_url.trim().trim_end_matches('/').to_string();
         validate_server_url(&base_url)?;
+        let token = sanitize_sync_token(token)?;
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .connect_timeout(std::time::Duration::from_secs(8))
@@ -110,7 +111,7 @@ impl SyncClient {
             .build()?;
         Ok(Self {
             base_url,
-            token: token.to_string(),
+            token,
             http,
         })
     }
@@ -237,6 +238,26 @@ pub fn validate_server_url(url: &str) -> Result<()> {
     }
 }
 
+/// Clean up a sync token that was copied/pasted by hand.
+///
+/// Strips *all* ASCII whitespace (so trailing newlines and tokens that were
+/// line-wrapped by a terminal both work), then rejects an empty token or one
+/// with anything other than visible ASCII (e.g. copied box-drawing borders),
+/// so the HTTP layer never has to fail with a cryptic "builder error".
+pub fn sanitize_sync_token(raw: &str) -> Result<String> {
+    let token: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if token.is_empty() {
+        return Err(Error::Sync("Sync token is empty".into()));
+    }
+    if !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(Error::Sync(
+            "Invalid sync token: contains unsupported characters (check for copied terminal border characters)"
+                .into(),
+        ));
+    }
+    Ok(token)
+}
+
 /// Vault ids are UUIDs; never splice anything else into a request path.
 pub fn valid_vault_id(id: &str) -> bool {
     !id.is_empty()
@@ -341,6 +362,10 @@ pub async fn join_vault(
     cfg: &SyncConfig,
 ) -> Result<(Vault, SyncReport)> {
     let client = SyncClient::from_config(cfg)?;
+    let cfg = &SyncConfig {
+        server_url: cfg.server_url.trim().trim_end_matches('/').to_string(),
+        token: sanitize_sync_token(&cfg.token)?,
+    };
     let bundle = client.fetch_key_bundle(vault_id).await?;
     let mut vault = Vault::create_from_bundle(path, bundle, password)?;
     vault.set_sync_config(cfg)?;
@@ -351,6 +376,48 @@ pub async fn join_vault(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn sanitize_token_strips_whitespace() {
+        assert_eq!(sanitize_sync_token(&format!("{HEX}\n")).unwrap(), HEX);
+        assert_eq!(sanitize_sync_token(&format!("{HEX}\r\n")).unwrap(), HEX);
+        assert_eq!(sanitize_sync_token(&format!("  {HEX}  ")).unwrap(), HEX);
+        assert_eq!(sanitize_sync_token(&format!("\t{HEX}\t")).unwrap(), HEX);
+        // wrapped across two lines by a terminal
+        let wrapped = format!("{}\n{}", &HEX[..32], &HEX[32..]);
+        assert_eq!(sanitize_sync_token(&wrapped).unwrap(), HEX);
+        let wrapped_crlf = format!("{}\r\n{}\r\n", &HEX[..40], &HEX[40..]);
+        assert_eq!(sanitize_sync_token(&wrapped_crlf).unwrap(), HEX);
+    }
+
+    #[test]
+    fn sanitize_token_rejects_empty() {
+        for raw in ["", "   ", "\n", " \r\n\t "] {
+            let e = sanitize_sync_token(raw).unwrap_err().to_string();
+            assert!(e.contains("Sync token is empty"), "{e}");
+        }
+    }
+
+    #[test]
+    fn sanitize_token_rejects_unsupported_characters() {
+        for raw in [
+            format!("│ {HEX} │"),
+            format!("{HEX}\u{7}"),
+            "tökén".to_string(),
+        ] {
+            let e = sanitize_sync_token(&raw).unwrap_err().to_string();
+            assert!(e.contains("unsupported characters"), "{e}");
+        }
+    }
+
+    #[test]
+    fn client_new_accepts_messy_token_and_rejects_bad_ones() {
+        assert!(SyncClient::new("https://sync.example.com", &format!("{HEX}\n")).is_ok());
+        assert!(SyncClient::new("https://sync.example.com", "").is_err());
+        assert!(SyncClient::new("https://sync.example.com", "│abc│").is_err());
+    }
 
     #[test]
     fn https_required_except_lan() {

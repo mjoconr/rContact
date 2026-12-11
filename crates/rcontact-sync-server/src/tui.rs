@@ -6,6 +6,7 @@
 //! and on panic (ratatui's panic hook) — so an SSH session is never left in
 //! raw mode / the alternate screen.
 
+use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
@@ -84,6 +85,8 @@ struct Shown {
     vault_id: String,
     label: String,
     revoked: Option<usize>,
+    /// Set once the user pressed `c` (token sent to their clipboard via OSC 52).
+    copied: bool,
 }
 
 enum Mode {
@@ -225,6 +228,13 @@ impl App {
                     drop(s);
                     self.set_ok("token hidden — it cannot be shown again");
                 } else {
+                    let mut s = s;
+                    if matches!(k.code, KeyCode::Char('c' | 'C'))
+                        && !k.modifiers.contains(KeyModifiers::CONTROL)
+                    {
+                        copy_to_clipboard(&s.token);
+                        s.copied = true;
+                    }
                     self.mode = Mode::Show(s);
                 }
             }
@@ -355,6 +365,7 @@ impl App {
                                 label: new.info.label.clone(),
                                 token: new.token,
                                 revoked: None,
+                                copied: false,
                             });
                         }
                         Err(e) => self.set_err(e.to_string()),
@@ -427,6 +438,7 @@ impl App {
                             label: new.info.label.clone(),
                             token: new.token,
                             revoked: Some(revoked),
+                            copied: false,
                         });
                     }
                     Err(e) => self.set_err(e.to_string()),
@@ -600,6 +612,31 @@ impl App {
     }
 }
 
+/// OSC 52 "set clipboard" escape sequence for `token`. Inside tmux the
+/// sequence is wrapped in a DCS passthrough (tmux needs `allow-passthrough`).
+fn osc52_sequence(token: &str, tmux: bool) -> Zeroizing<String> {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(token.as_bytes());
+    Zeroizing::new(if tmux {
+        format!("\x1bPtmux;\x1b\x1b]52;c;{b64}\x07\x1b\\")
+    } else {
+        format!("\x1b]52;c;{b64}\x07")
+    })
+}
+
+/// Ask the terminal at the other end of the SSH session to put `token` on the
+/// user's local clipboard (OSC 52). Best effort: terminals that don't support
+/// it silently ignore the sequence.
+fn copy_to_clipboard(token: &str) {
+    let seq = osc52_sequence(token, std::env::var_os("TMUX").is_some());
+    // Skipped under `cargo test` so test runs don't spray escapes at the terminal.
+    if !cfg!(test) {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(seq.as_bytes());
+        let _ = out.flush();
+    }
+}
+
 fn popup(f: &mut Frame<'_>, width: u16, height: u16, title: &str, color: Color) -> Rect {
     let area = f.area();
     let [v] = Layout::vertical([Constraint::Length(height.min(area.height))])
@@ -695,7 +732,7 @@ fn draw_confirm(f: &mut Frame<'_>, c: &Confirm) {
 }
 
 fn draw_shown(f: &mut Frame<'_>, s: &Shown) {
-    let inner = popup(f, 84, 13, "New token — shown ONCE", Color::Green);
+    let inner = popup(f, 84, 14, "New token — shown ONCE", Color::Green);
     let mut lines = Vec::new();
     if let Some(n) = s.revoked {
         lines.push(Line::raw(format!("Revoked {n} previous token(s).")));
@@ -725,8 +762,16 @@ fn draw_shown(f: &mut Frame<'_>, s: &Shown) {
     lines.push(Line::raw("It is already active on the running server."));
     lines.push(Line::raw(""));
     lines.push(Line::from(
-        "Enter / Esc: done (clears it from the screen)".bold(),
+        "[c] Copy token to clipboard   [Esc/Enter] Close (clears it from the screen)".bold(),
     ));
+    lines.push(if s.copied {
+        Line::from(Span::styled(
+            "Copied to clipboard (OSC 52) — paste into rContact, then press Esc/Enter",
+            Style::new().fg(Color::Green),
+        ))
+    } else {
+        Line::from("Or select the token above with your mouse.".dark_gray())
+    });
     f.render_widget(Paragraph::new(lines), inner);
 }
 
@@ -759,6 +804,41 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    #[test]
+    fn osc52_plain_and_tmux() {
+        // base64("abc123") = "YWJjMTIz"
+        assert_eq!(&**osc52_sequence("abc123", false), "\x1b]52;c;YWJjMTIz\x07");
+        assert_eq!(
+            &**osc52_sequence("abc123", true),
+            "\x1bPtmux;\x1b\x1b]52;c;YWJjMTIz\x07\x1b\\"
+        );
+    }
+
+    #[test]
+    fn c_key_copies_and_keeps_modal_open() {
+        let mut app = App::new(open_memory_db().unwrap(), "/tmp/x.sqlite".into());
+        app.handle_key(key(KeyCode::Char('a')));
+        typ(&mut app, "vault1");
+        app.handle_key(key(KeyCode::Enter));
+        typ(&mut app, "Phone");
+        app.handle_key(key(KeyCode::Enter));
+        let shot = screen(&mut app, 120, 30);
+        assert!(shot.contains("[c] Copy token to clipboard"));
+        assert!(shot.contains("[Esc/Enter] Close"));
+        assert!(!shot.contains("Copied to clipboard"));
+        app.handle_key(key(KeyCode::Char('c')));
+        let Mode::Show(s) = &app.mode else {
+            panic!("modal closed after c")
+        };
+        assert!(s.copied);
+        let token = s.token.to_string();
+        let shot = screen(&mut app, 120, 30);
+        assert!(shot.contains("Copied to clipboard (OSC 52)"));
+        assert!(shot.contains(&token), "token still on screen");
+        app.handle_key(key(KeyCode::Enter));
+        assert!(matches!(app.mode, Mode::Normal));
     }
 
     #[test]

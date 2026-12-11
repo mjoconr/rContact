@@ -372,3 +372,7 @@ html.scanning #root { visibility: hidden; }
 .scan-top .scan-sub { opacity: .75; font-size: .85em; }
 .scan-bottom { padding: 16px 16px max(20px, env(safe-area-inset-bottom)); }
 .scan-frame { width: min(72vw, 320px); aspect-ratio: 1; border: 3px solid #fff; border-radius: 18px; }
+
+.token-field-row { display: flex; align-items: flex-end; gap: 8px; }
+.token-field-row .field { flex: 1; }
+.token-field-row .token-paste { margin-bottom: 8px; padding: 6px 12px; }
