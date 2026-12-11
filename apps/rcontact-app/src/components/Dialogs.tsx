@@ -14,6 +14,7 @@ import type {
 import { Field, TokenField } from "./Field";
 import { useIsMobileApp } from "../hooks";
 import { Modal } from "./Modal";
+import { DeleteVaultDialog } from "./DeleteVaultDialog";
 import { ConnectVaultDialog, PairDeviceDialog, ScanOverlay } from "./Pairing";
 
 function PasswordPair(props: { pw: string; pw2: string; setPw: (v: string) => void; setPw2: (v: string) => void }) {
@@ -288,7 +289,10 @@ export function SettingsDialog(props: {
   onImport: () => void;
   onEmergencySheet: () => void;
   notify: (msg: string) => void;
+  /** The open vault was deleted from this device: go back to the lock screen. */
+  onVaultDeleted: (name: string) => void;
 }) {
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [cfg, setCfg] = useState<SyncConfigView | null>(null);
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
@@ -630,6 +634,20 @@ export function SettingsDialog(props: {
       </div>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
+      <div className="danger-zone">
+        <h3>Danger Zone</h3>
+        <p className="hint">
+          Remove this vault from this device. You will be asked to confirm three times, including your master password.
+        </p>
+        <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+          <button type="button" className="danger-outline" onClick={() => setDeleteOpen(true)}>
+            Delete Vault from This Device…
+          </button>
+        </div>
+      </div>
+      {deleteOpen && (
+        <DeleteVaultDialog vault={props.vault} onClose={() => setDeleteOpen(false)} onDeleted={props.onVaultDeleted} />
+      )}
     </Modal>
   );
 }

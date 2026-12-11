@@ -378,6 +378,85 @@ async fn change_password(
     quick_unlock::clear_all(&app_data(&app)?, v.vault_id())
 }
 
+/// Check that `path` is a `.vault` file directly inside the app's vault folder.
+/// Both the folder and the file's parent directory are canonicalized, so `..`
+/// segments or symlinks can't point the deletion at anything else.
+fn vault_path_in_dir(dir: &Path, path: &Path) -> bool {
+    if path.extension().and_then(|e| e.to_str()) != Some("vault") {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    match (dir.canonicalize(), parent.canonicalize()) {
+        (Ok(d), Ok(p)) => p == d,
+        _ => false,
+    }
+}
+
+/// User-facing message for a failed master-password check before deletion.
+const INCORRECT_MASTER_PASSWORD: &str = "Incorrect master password.";
+
+/// Verify the open vault's master password (step 2 of "Delete Vault from This
+/// Device"). Changes nothing. `delete_vault` verifies again on the final click.
+#[tauri::command]
+async fn verify_vault_password(state: State<'_, AppState>, password: String) -> CmdResult<()> {
+    let password = Zeroizing::new(password);
+    let g = state.vault.lock().await;
+    let v = g.as_ref().ok_or("Vault is locked")?;
+    v.verify_password(&password)
+        .map_err(|_| INCORRECT_MASTER_PASSWORD.to_string())
+}
+
+/// Permanently delete the open vault **from this device only** (the sync
+/// server and other devices are not contacted). Guarded by the master
+/// password, which is checked again here even if the UI already verified it.
+///
+/// Order: verify password → check the path is inside the vault folder → stop
+/// live sync → clear Quick Unlock / Face ID / Touch ID key, app PIN and PIN
+/// attempt counter → forget cached share keys → close SQLite → delete the
+/// `.vault` file and its `-wal` / `-shm` side files.
+#[tauri::command]
+async fn delete_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    password: String,
+) -> CmdResult<()> {
+    let password = Zeroizing::new(password);
+    let dir = vault_dir(&app)?;
+    // Hold the vault lock for the whole operation so no sync or command can
+    // touch the vault while it is being removed.
+    let mut g = state.vault.lock().await;
+    let v = g.as_ref().ok_or("Vault is locked")?;
+    v.verify_password(&password)
+        .map_err(|_| INCORRECT_MASTER_PASSWORD.to_string())?;
+    let v = g.as_ref().ok_or("Vault is locked")?;
+    let vault_path = v.path().to_path_buf();
+    let vault_id = v.vault_id().to_string();
+    if !vault_path_in_dir(&dir, &vault_path) {
+        return Err("That file is not in the rContact vault folder, so it was not deleted.".into());
+    }
+
+    // Nothing has changed up to here.
+    state.live.stop();
+    if let Err(e) = quick_unlock::clear_all(&app_data(&app)?, &vault_id) {
+        // Fail soft: a missing keychain item is already treated as success by
+        // clear_all; anything else must not block deleting the vault.
+        eprintln!("delete_vault: could not clear Quick Unlock data: {e}");
+    }
+    {
+        let mut keys = state.share_keys.lock().await;
+        keys.remove(&vault_id);
+        keys.clear();
+    }
+    // Drop the handle so SQLite closes the file before it is deleted.
+    drop(g.take());
+    blocking(move || Vault::delete_closed_vault_file(&vault_path))
+        .await?
+        .map_err(|e| format!("The vault was closed, but its file could not be deleted: {e}"))?;
+    Ok(())
+}
+
 // ------------------------------------------------------------------ contacts
 
 macro_rules! with_vault {
@@ -1378,6 +1457,8 @@ pub fn run() {
             touch_activity,
             vault_info,
             change_password,
+            verify_vault_password,
+            delete_vault,
             list_contacts,
             get_contact,
             save_contact,
@@ -1632,6 +1713,38 @@ mod security_tests {
         assert_eq!(clipboard_clear_secs(30), 30);
         assert_eq!(clipboard_clear_secs(0), MAX_CLIPBOARD_SECS);
         assert_eq!(clipboard_clear_secs(u64::MAX), MAX_CLIPBOARD_SECS);
+    }
+
+    #[test]
+    fn delete_only_accepts_vault_files_directly_in_the_vault_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("vaults");
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let inside = dir.join("a.vault");
+        std::fs::write(&inside, b"x").unwrap();
+        assert!(vault_path_in_dir(&dir, &inside));
+        // Wrong extension.
+        let txt = dir.join("a.txt");
+        std::fs::write(&txt, b"x").unwrap();
+        assert!(!vault_path_in_dir(&dir, &txt));
+        // Outside the folder.
+        let outside = root.path().join("b.vault");
+        std::fs::write(&outside, b"x").unwrap();
+        assert!(!vault_path_in_dir(&dir, &outside));
+        // `..` escape.
+        assert!(!vault_path_in_dir(&dir, &dir.join("..").join("b.vault")));
+        // Sub-folder of the vault folder.
+        let nested = sub.join("c.vault");
+        std::fs::write(&nested, b"x").unwrap();
+        assert!(!vault_path_in_dir(&dir, &nested));
+        // Symlinked parent pointing outside.
+        #[cfg(unix)]
+        {
+            let link = dir.join("link");
+            std::os::unix::fs::symlink(root.path(), &link).unwrap();
+            assert!(!vault_path_in_dir(&dir, &link.join("b.vault")));
+        }
     }
 
     #[test]

@@ -156,6 +156,12 @@ export default function App() {
           setVault(null);
         }}
         onOpened={unlocked}
+        onVaultDeleted={() => {
+          // The backend already closed and removed the vault; make sure nothing stays unlocked.
+          void backend.lockVault().catch(() => {});
+          setPreselect(null);
+          setVault(null);
+        }}
         update={update}
         installing={installing}
         updateError={updateError}
@@ -173,6 +179,7 @@ function MainWindow(props: {
   setVault: (v: VaultInfo) => void;
   onLock: (switchTo?: string) => void;
   onOpened: (v: VaultInfo, stats?: ImportStats) => void;
+  onVaultDeleted: () => void;
   update: UpdateStatus | null;
   installing: boolean;
   updateError: string;
@@ -760,6 +767,10 @@ function MainWindow(props: {
           onImport={() => setDialog("import")}
           onEmergencySheet={() => setDialog("sheet")}
           notify={notify}
+          onVaultDeleted={() => {
+            setDialog(null);
+            props.onVaultDeleted();
+          }}
           onClose={() => setDialog(null)}
           onSaved={() => {
             props.setVault({ ...vault, has_sync: true });

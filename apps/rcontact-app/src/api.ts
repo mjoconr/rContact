@@ -41,6 +41,13 @@ export interface Backend {
   /** Live sync (or a background sync) changed this device's data; refresh what's on screen. */
   onRemoteUpdated(cb: (u: RemoteUpdate) => void): Promise<() => void>;
   vaultInfo(): Promise<VaultInfo | null>;
+  /** Step 2 of "Delete Vault from This Device": check the master password. Changes nothing. */
+  verifyVaultPassword(password: string): Promise<void>;
+  /**
+   * Permanently delete the open vault from this device only (plus its Face ID /
+   * Touch ID / PIN unlock). Re-checks the master password. The sync server is not contacted.
+   */
+  deleteVault(password: string): Promise<void>;
   listContacts(query: string, letter: string | null): Promise<ContactSummary[]>;
   getContact(id: string): Promise<Contact>;
   saveContact(contact: Contact): Promise<Contact>;
@@ -157,6 +164,8 @@ function createTauriBackend(): Backend {
       return listen<RemoteUpdate>("sync-remote-updated", (e) => cb(e.payload));
     },
     vaultInfo: () => call("vault_info"),
+    verifyVaultPassword: (password) => call("verify_vault_password", { password }),
+    deleteVault: (password) => call("delete_vault", { password }),
     listContacts: (query, letter) => call("list_contacts", { query, letter }),
     getContact: (id) => call("get_contact", { id }),
     saveContact: (contact) => call("save_contact", { contact }),

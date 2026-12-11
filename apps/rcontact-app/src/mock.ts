@@ -259,6 +259,23 @@ export function createMockBackend(): Backend {
       open = null;
     },
     vaultInfo: async () => (open ? clone(cur().info) : null),
+    verifyVaultPassword: async (password) => {
+      if (cur().password !== password) {
+        await delay(null);
+        throw "Incorrect master password.";
+      }
+      await delay(null);
+    },
+    deleteVault: async (password) => {
+      const v = cur();
+      if (v.password !== password) {
+        await delay(null);
+        throw "Incorrect master password.";
+      }
+      vaults.delete(v.info.path);
+      open = null;
+      await delay(null);
+    },
     listContacts: async (query, letter) => {
       const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
       const out = [...cur().contacts.values()]

@@ -710,3 +710,51 @@ table.overview tr.overview-row:hover td.overview-chevron { color: var(--accent);
 .invite-card h4 { margin: 0 0 2px; font-size: 1.05em; }
 .or-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.85em; margin: 10px 0; }
 .or-divider::before, .or-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+/* Settings → Danger Zone: delete this device's copy of a vault */
+.danger-zone {
+  margin-top: 22px;
+  padding: 4px 12px 10px;
+  border: 1px solid #e3b3af;
+  border-radius: 8px;
+  background: #fdf6f5;
+}
+.danger-zone h3 { color: var(--danger); }
+button.danger-outline { background: #fff; color: var(--danger); border-color: #d9a09b; }
+button.danger-outline:hover:not(:disabled) { background: #fdecea; border-color: var(--danger); }
+.delete-vault-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 4px 0 12px;
+}
+.delete-vault-facts dt { color: var(--muted); }
+.delete-vault-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.delete-vault-callout {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid #e0c36a;
+  background: #fff8e1;
+  line-height: 1.45;
+}
+.delete-vault-callout.danger { border-color: #e3b3af; background: #fdecea; color: #7a1a15; }
+.delete-vault-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 14px 0 6px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.delete-vault-check input { margin-top: 3px; width: 20px; height: 20px; flex: none; }
+.delete-vault-final {
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--danger);
+  color: #fff;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.pw-toggle-row { display: flex; gap: 6px; align-items: stretch; }
+.pw-toggle-row input { flex: 1; min-width: 0; }
+.pw-toggle { flex: none; min-width: 60px; }

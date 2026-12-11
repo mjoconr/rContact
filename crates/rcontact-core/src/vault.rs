@@ -917,6 +917,44 @@ impl Vault {
         self.upsert_contact(c)
     }
 
+    /// Check that `password` is this vault's master password, without changing
+    /// anything. Derives the key-encryption key with the vault's stored Argon2id
+    /// parameters and tries to unwrap the data key; the result must also match
+    /// the key this vault was opened with. Wrong password → [`Error::WrongPassword`].
+    pub fn verify_password(&self, password: &str) -> Result<()> {
+        let k = self.bundle.unlock(password)?;
+        // Constant-time comparison of the two 32-byte keys.
+        let same = k
+            .as_bytes()
+            .iter()
+            .zip(self.key.as_bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+            && k.as_bytes().len() == self.key.as_bytes().len();
+        if !same {
+            return Err(Error::WrongPassword);
+        }
+        Ok(())
+    }
+
+    /// Delete a **closed** local vault file together with its SQLite side files
+    /// (`-wal`, `-shm`, `-journal`) if they exist. Missing side files are fine.
+    /// The caller must make sure no [`Vault`] still has the file open and that
+    /// the path really is a vault file in the app's vault folder.
+    pub fn delete_closed_vault_file(path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        if path.extension().and_then(|e| e.to_str()) != Some("vault") {
+            return Err(Error::Invalid("not a vault file".into()));
+        }
+        remove_if_present(path)?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut side = path.as_os_str().to_os_string();
+            side.push(suffix);
+            remove_if_present(Path::new(&side))?;
+        }
+        Ok(())
+    }
+
     // ------------------------------------------------------------------ password
 
     /// Re-wrap the data key under a new master password (records untouched).
@@ -1358,4 +1396,99 @@ fn split_payload(v: &Value) -> (String, Value) {
 
 pub fn default_custom_labels() -> Vec<String> {
     (1..=4).map(|i| format!("Custom{i}")).collect()
+}
+
+fn remove_if_present(p: &Path) -> Result<()> {
+    match std::fs::remove_file(p) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+
+    fn make(dir: &Path, name: &str) -> PathBuf {
+        let p = dir.join(name);
+        Vault::create_with_kdf(&p, "Test", "correct horse", KdfParams::insecure_for_tests())
+            .unwrap();
+        p
+    }
+
+    #[test]
+    fn verify_password_accepts_right_and_rejects_wrong() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = make(dir.path(), "a.vault");
+        let mut v = Vault::open(&p, "correct horse").unwrap();
+        assert!(v.verify_password("correct horse").is_ok());
+        assert!(matches!(
+            v.verify_password("wrong horse"),
+            Err(Error::WrongPassword)
+        ));
+        assert!(matches!(v.verify_password(""), Err(Error::WrongPassword)));
+        // After a password change only the new password verifies.
+        v.change_password("correct horse", "new password").unwrap();
+        assert!(v.verify_password("new password").is_ok());
+        assert!(v.verify_password("correct horse").is_err());
+    }
+
+    #[test]
+    fn verify_password_works_when_opened_with_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = make(dir.path(), "k.vault");
+        let key = Vault::open(&p, "correct horse").unwrap().export_data_key();
+        let v = Vault::open_with_key(&p, &key).unwrap();
+        assert!(v.verify_password("correct horse").is_ok());
+        assert!(v.verify_password("nope nope").is_err());
+    }
+
+    #[test]
+    fn delete_removes_vault_and_side_files_only_after_right_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = make(dir.path(), "d.vault");
+        let side = |s: &str| {
+            let mut o = p.as_os_str().to_os_string();
+            o.push(s);
+            PathBuf::from(o)
+        };
+        let other = make(dir.path(), "keep.vault");
+
+        // Wrong password: nothing is deleted.
+        {
+            let v = Vault::open(&p, "correct horse").unwrap();
+            assert!(v.verify_password("bad password").is_err());
+            // A wrong password must stop here: the file is not touched.
+        }
+        // Pretend leftover side files exist (journal mode is DELETE, so SQLite
+        // itself doesn't leave any behind).
+        std::fs::write(side("-wal"), b"w").unwrap();
+        std::fs::write(side("-shm"), b"s").unwrap();
+        assert!(p.exists());
+        assert!(side("-wal").exists());
+        assert!(side("-shm").exists());
+
+        // Right password: close, then delete file + side files.
+        {
+            let v = Vault::open(&p, "correct horse").unwrap();
+            v.verify_password("correct horse").unwrap();
+        }
+        Vault::delete_closed_vault_file(&p).unwrap();
+        assert!(!p.exists());
+        assert!(!side("-wal").exists());
+        assert!(!side("-shm").exists());
+        assert!(other.exists(), "other vaults untouched");
+        // Idempotent: deleting again is fine.
+        Vault::delete_closed_vault_file(&p).unwrap();
+    }
+
+    #[test]
+    fn delete_refuses_non_vault_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("notes.txt");
+        std::fs::write(&p, b"hello").unwrap();
+        assert!(Vault::delete_closed_vault_file(&p).is_err());
+        assert!(p.exists());
+    }
 }
