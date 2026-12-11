@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Contact, CredentialSuggestion, LabeledValue, NoteScan, VaultInfo } from "../types";
 import { emptyAddress } from "../types";
 import { maskSecrets } from "../hooks";
@@ -145,6 +146,101 @@ function AllFields(props: { d: Contact; vault: VaultInfo; secrets: string[] }) {
   );
 }
 
+/**
+ * Notes tab: Note 1 / Note 2 stretch to fill the available height. An empty note
+ * that isn't being edited shrinks to a compact box so the other note gets the room;
+ * clicking into it gives it breathing room again.
+ */
+function NotesTab(props: {
+  d: Contact;
+  set: (p: Partial<Contact>) => void;
+  vault: VaultInfo;
+  flagged: boolean;
+  goLogins: () => void;
+}) {
+  const { d, set } = props;
+  const [focus, setFocus] = useState<"note1" | "note2" | null>(null);
+  const has1 = d.note1.trim().length > 0;
+  const has2 = d.note2.trim().length > 0;
+  const sizeClass = (which: "note1" | "note2") => {
+    const mine = which === "note1" ? has1 : has2;
+    const other = which === "note1" ? has2 : has1;
+    if (mine === other) return "note-even"; // both filled or both empty: share evenly
+    if (mine) return "note-grow";
+    return focus === which ? "note-focused" : "note-compact";
+  };
+  const blur = (which: "note1" | "note2") => () => setFocus((f) => (f === which ? null : f));
+  return (
+    <div className="notes-tab">
+      {props.flagged && (
+        <p className="banner warn">
+          🔑 These notes look like they contain a password. Use the <button className="link" onClick={props.goLogins}>Logins tab</button> to store it securely.
+        </p>
+      )}
+      <Field
+        label="Note 1"
+        value={d.note1}
+        onChange={(v) => set({ note1: v })}
+        multiline
+        wide
+        className={`note-field ${sizeClass("note1")}`}
+        onFocus={() => setFocus("note1")}
+        onBlur={blur("note1")}
+      />
+      <Field
+        label="Note 2"
+        value={d.note2}
+        onChange={(v) => set({ note2: v })}
+        multiline
+        wide
+        className={`note-field ${sizeClass("note2")}`}
+        onFocus={() => setFocus("note2")}
+        onBlur={blur("note2")}
+      />
+      <div className="grid2 notes-custom">
+        {[0, 1, 2, 3].map((i) => (
+          <Field
+            key={i}
+            label={props.vault.custom_labels[i] || `Custom${i + 1}`}
+            value={d.custom[i] ?? ""}
+            onChange={(v) => {
+              const custom = [...d.custom];
+              while (custom.length < 4) custom.push("");
+              custom[i] = v;
+              set({ custom });
+            }}
+          />
+        ))}
+      </div>
+      {d.call_log.length > 0 && (
+        <div className="notes-call-log">
+          <h3>Call log</h3>
+          <table className="all-fields">
+            <thead>
+              <tr>
+                <th>Scheduled</th>
+                <th>Type</th>
+                <th>By</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.call_log.map((c, i) => (
+                <tr key={i}>
+                  <td>{c.scheduled}</td>
+                  <td>{c.contact_type}</td>
+                  <td>{c.contact_by}</td>
+                  <td>{c.notes}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ContactDetail(props: {
   vault: VaultInfo;
   draft: Contact;
@@ -183,7 +279,7 @@ export function ContactDetail(props: {
           </button>
         ))}
       </div>
-      <div className="tab-body">
+      <div className={`tab-body${props.tab === "Notes" ? " tab-notes" : ""}`}>
         {d.conflict_of && (
           <p className="banner info">
             This is a copy kept after the same contact was changed on two devices at once. Compare it with the original,
@@ -235,55 +331,14 @@ export function ContactDetail(props: {
           </div>
         )}
         {props.tab === "Notes" && (
-          <div>
-            {props.scan?.flagged && (
-              <p className="banner warn">
-                🔑 These notes look like they contain a password. Use the <button className="link" onClick={() => props.setTab("Logins")}>Logins tab</button> to store it securely.
-              </p>
-            )}
-            <Field label="Note 1" value={d.note1} onChange={(v) => set({ note1: v })} multiline wide />
-            <Field label="Note 2" value={d.note2} onChange={(v) => set({ note2: v })} multiline wide />
-            <div className="grid2">
-              {[0, 1, 2, 3].map((i) => (
-                <Field
-                  key={i}
-                  label={props.vault.custom_labels[i] || `Custom${i + 1}`}
-                  value={d.custom[i] ?? ""}
-                  onChange={(v) => {
-                    const custom = [...d.custom];
-                    while (custom.length < 4) custom.push("");
-                    custom[i] = v;
-                    set({ custom });
-                  }}
-                />
-              ))}
-            </div>
-            {d.call_log.length > 0 && (
-              <>
-                <h3>Call log</h3>
-                <table className="all-fields">
-                  <thead>
-                    <tr>
-                      <th>Scheduled</th>
-                      <th>Type</th>
-                      <th>By</th>
-                      <th>Notes</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {d.call_log.map((c, i) => (
-                      <tr key={i}>
-                        <td>{c.scheduled}</td>
-                        <td>{c.contact_type}</td>
-                        <td>{c.contact_by}</td>
-                        <td>{c.notes}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-          </div>
+          <NotesTab
+            key={d.id}
+            d={d}
+            set={set}
+            vault={props.vault}
+            flagged={!!props.scan?.flagged}
+            goLogins={() => props.setTab("Logins")}
+          />
         )}
         {props.tab === "All Fields" && <AllFields d={d} vault={props.vault} secrets={secrets} />}
       </div>

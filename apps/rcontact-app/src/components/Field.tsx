@@ -11,10 +11,13 @@ export function Field(props: {
   type?: string;
   wide?: boolean;
   autoComplete?: string;
+  className?: string;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }) {
   const ro = !props.onChange;
   return (
-    <label className={`field ${props.wide ? "wide" : ""}`}>
+    <label className={`field ${props.wide ? "wide" : ""}${props.className ? ` ${props.className}` : ""}`}>
       <span className="field-label">{props.label}</span>
       {props.multiline ? (
         <textarea
@@ -22,6 +25,8 @@ export function Field(props: {
           readOnly={ro}
           placeholder={props.placeholder}
           rows={6}
+          onFocus={props.onFocus}
+          onBlur={props.onBlur}
           onChange={(e) => props.onChange?.(e.target.value)}
         />
       ) : (

@@ -376,3 +376,57 @@ html.scanning #root { visibility: hidden; }
 .token-field-row { display: flex; align-items: flex-end; gap: 8px; }
 .token-field-row .field { flex: 1; }
 .token-field-row .token-paste { margin-bottom: 8px; padding: 6px 12px; }
+
+/* ---------- Notes tab: fill the vertical space, shrink an empty note ---------- */
+.tab-body.tab-notes {
+  display: flex;
+  flex-direction: column;
+  overflow: auto; /* still scrolls if the window is too short for the minimum heights */
+  padding-bottom: 14px;
+}
+.tab-body.tab-notes > .banner { flex: 0 0 auto; }
+.notes-tab {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.notes-tab > .banner { flex: 0 0 auto; }
+.notes-tab .note-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  transition: flex-grow 0.15s ease;
+}
+.notes-tab .note-field > .field-label { flex: 0 0 auto; }
+.notes-tab .note-field textarea {
+  flex: 1 1 0;
+  height: 100%;
+  min-height: 0;
+  resize: none;
+  overflow: auto;
+}
+.notes-tab .note-even { flex: 1 1 0; min-height: 120px; }
+.notes-tab .note-grow { flex: 1 1 0; min-height: 160px; }
+.notes-tab .note-compact { flex: 0 0 auto; min-height: 56px; max-height: 76px; }
+.notes-tab .note-focused { flex: 0.45 1 120px; min-height: 120px; }
+.notes-tab .notes-custom { flex: 0 0 auto; margin-top: 2px; }
+.notes-tab .notes-custom .field:nth-last-child(-n + 2) { margin-bottom: 0; }
+.notes-tab .notes-call-log { flex: 0 1 auto; min-height: 0; max-height: 30%; overflow: auto; margin-top: 10px; }
+.notes-tab .notes-call-log h3 { margin-top: 0; }
+
+/* Narrow / phone layouts: keep the page scrollable with comfortable note heights. */
+@media (max-width: 768px) {
+  .tab-body.tab-notes {
+    display: block;
+    overflow: auto;
+  }
+  .notes-tab {
+    min-height: 100%;
+  }
+  .notes-tab .note-even,
+  .notes-tab .note-grow { min-height: 180px; }
+  .notes-tab .note-focused { min-height: 140px; }
+  .notes-tab .note-compact { min-height: 64px; max-height: 84px; }
+  .notes-tab .notes-call-log { max-height: none; overflow: visible; }
+}
