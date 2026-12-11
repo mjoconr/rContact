@@ -14,6 +14,7 @@ import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
 import { RecentlyDeleted } from "./components/RecentlyDeleted";
 import { MoreMenu } from "./components/MoreMenu";
 import { SearchBox } from "./components/SearchBox";
+import { SyncButton, type SyncButtonState } from "./components/SyncButton";
 import { LockScreen } from "./components/LockScreen";
 import { updateProgressText, useIdleTimer, useIsMobile } from "./hooks";
 import type {
@@ -193,6 +194,11 @@ function MainWindow(props: {
   const [syncState, setSyncState] = useState<{ busy: boolean; text: string }>({ busy: false, text: vault.has_sync ? "Not synced yet" : "Sync off" });
   const [lastSynced, setLastSynced] = useState<number | null>(null);
   const [syncOffline, setSyncOffline] = useState(false);
+  /** Last sync error (tooltip / banner); cleared by the next good sync. */
+  const [syncError, setSyncError] = useState("");
+  /** Short green-tick confirmation after a manual sync. */
+  const [syncOk, setSyncOk] = useState(false);
+  const syncOkTimer = useRef<number>(0);
   const [, setNowTick] = useState(0);
   const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | "trash" | null>(null);
   const toastTimer = useRef<number>(0);
@@ -405,7 +411,13 @@ function MainWindow(props: {
       const r = await backend.syncNow();
       setLastSynced(Date.now());
       setSyncOffline(false);
+      setSyncError("");
       setSyncState({ busy: false, text: "" });
+      if (!quiet) {
+        setSyncOk(true);
+        window.clearTimeout(syncOkTimer.current);
+        syncOkTimer.current = window.setTimeout(() => setSyncOk(false), 1500);
+      }
       if (r.conflict_copies > 0) notify(`${r.conflict_copies} contact(s) were changed on two devices — a copy of each was kept.`);
       else if (!quiet && r.pulled > 0) notify(`Sync: ${r.pulled} change(s) received, ${r.pushed} sent.`);
       if (r.pulled > 0 || !quiet) {
@@ -414,13 +426,21 @@ function MainWindow(props: {
       }
     } catch (e) {
       setSyncOffline(true);
+      setSyncError(errorText(e));
       setSyncState({ busy: false, text: quiet ? "Offline — will retry" : "Sync failed" });
-      if (!quiet) notify(errorText(e));
+      if (!quiet) notify(`Sync failed: ${errorText(e)}`);
     } finally {
       syncing.current = false;
     }
   };
-  const onSync = () => runSync(false);
+  // Top-bar sync icon: not set up → open Settings → Sync; otherwise sync now.
+  const onSync = () => {
+    if (!vault.has_sync) {
+      setDialog("settings");
+      return;
+    }
+    void runSync(false);
+  };
   const syncRef = useRef(runSync);
   syncRef.current = runSync;
   const selectedIdRef = useRef(selectedId);
@@ -443,6 +463,7 @@ function MainWindow(props: {
       window.clearInterval(every);
       window.clearInterval(tick);
       window.clearTimeout(debounce.current);
+      window.clearTimeout(syncOkTimer.current);
     };
   }, [vault.has_sync, vault.path]);
 
@@ -456,6 +477,27 @@ function MainWindow(props: {
     }
     return syncState.text || "Not synced yet";
   })();
+
+  const syncButtonState: SyncButtonState = !vault.has_sync
+    ? "off"
+    : syncState.busy
+      ? "syncing"
+      : syncOffline
+        ? "error"
+        : syncOk
+          ? "ok"
+          : "idle";
+  const syncButtonTitle = !vault.has_sync
+    ? "Set up sync"
+    : syncState.busy
+      ? "Syncing…"
+      : syncOffline
+        ? `Sync failed${syncError ? `: ${syncError}` : ""} — tap to try again`
+        : syncOk
+          ? `Synced${lastSynced ? ` at ${new Date(lastSynced).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}`
+          : syncText === "Not synced yet"
+            ? "Sync now"
+            : `Sync now (${syncText.charAt(0).toLowerCase()}${syncText.slice(1)})`;
 
   const switchVault = (path: string) => {
     if (path === vault.path) return;
@@ -507,9 +549,7 @@ function MainWindow(props: {
         <SearchBox value={query} onChange={setQuery} />
       )}
       <div className="tb-group">
-        <button onClick={onSync} disabled={syncState.busy} title={syncText}>
-          {syncState.busy ? "⟳ Syncing…" : "⟳ Sync"}
-        </button>
+        <SyncButton state={syncButtonState} title={syncButtonTitle} onClick={onSync} />
         {!mobile && <span className={`sync-status ${syncOffline ? "offline" : ""}`}>{syncText}</span>}
         <button onClick={() => setDialog("settings")} aria-label="Settings" title="Settings">
           ⚙

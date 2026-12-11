@@ -665,3 +665,42 @@ table.overview tr.overview-row:hover td.overview-chevron { color: var(--accent);
 .overview-empty p { margin: 0 0 14px; }
 .app.mobile table.overview th,
 .app.mobile table.overview td { padding-top: 10px; padding-bottom: 10px; }
+
+/* ---------- top-bar one-tap Sync button ---------- */
+.topbar .sync-btn {
+  position: relative;
+  align-self: stretch;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
+  color: var(--text);
+}
+.sync-btn .sync-icon { display: block; }
+.sync-btn.sync-off { opacity: 0.5; }
+.sync-btn.sync-syncing { cursor: progress; }
+.sync-btn.sync-syncing .sync-icon { animation: sync-spin 0.9s linear infinite; color: var(--accent); }
+.sync-btn.sync-ok { color: #1a7f37; border-color: #8fcf9f; }
+.sync-btn.sync-ok .sync-icon { animation: sync-pop 0.25s ease-out; }
+.sync-btn.sync-error { color: var(--danger); }
+.sync-btn .sync-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px #f7f5ee;
+}
+@keyframes sync-spin { to { transform: rotate(360deg); } }
+@keyframes sync-pop { from { transform: scale(0.6); opacity: 0.3; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .sync-btn.sync-syncing .sync-icon { animation-duration: 2.4s; }
+}
+.app.mobile .topbar .tb-group:last-child .sync-btn { width: 44px; min-width: 44px; padding: 0; }
+.app.mobile .topbar .sync-btn .sync-icon { width: 21px; height: 21px; }
