@@ -37,7 +37,15 @@ export interface Backend {
   listContacts(query: string, letter: string | null): Promise<ContactSummary[]>;
   getContact(id: string): Promise<Contact>;
   saveContact(contact: Contact): Promise<Contact>;
-  deleteContact(id: string): Promise<void>;
+  /** Delete button: move to Recently Deleted (restorable for 30 days). */
+  trashContact(id: string): Promise<void>;
+  restoreContact(id: string): Promise<Contact>;
+  /** Contacts in Recently Deleted, most recently deleted first. */
+  listTrashed(): Promise<ContactSummary[]>;
+  /** Permanently delete one contact that is in Recently Deleted. */
+  purgeContact(id: string): Promise<void>;
+  /** Permanently delete everything in Recently Deleted; returns how many. */
+  emptyTrash(): Promise<number>;
   scanNotes(id: string): Promise<NoteScan>;
   extractCredential(id: string, suggestion: CredentialSuggestion): Promise<Contact>;
   generatePassword(length: number, symbols: boolean): Promise<string>;
@@ -128,7 +136,11 @@ function createTauriBackend(): Backend {
     listContacts: (query, letter) => call("list_contacts", { query, letter }),
     getContact: (id) => call("get_contact", { id }),
     saveContact: (contact) => call("save_contact", { contact }),
-    deleteContact: (id) => call("delete_contact", { id }),
+    trashContact: (id) => call("trash_contact", { id }),
+    restoreContact: (id) => call("restore_contact", { id }),
+    listTrashed: () => call("list_trashed"),
+    purgeContact: (id) => call("purge_contact", { id }),
+    emptyTrash: () => call("empty_trash"),
     scanNotes: (id) => call("scan_notes", { id }),
     extractCredential: (id, suggestion) => call("extract_credential", { id, suggestion }),
     generatePassword: (length, symbols) => call("generate_password", { length, symbols }),

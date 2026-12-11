@@ -31,6 +31,8 @@ pub struct ContactSummary {
     pub is_conflict_copy: bool,
     /// Number of other vaults this contact is shared into ("Shared" badge).
     pub shared_count: usize,
+    /// When the contact was moved to Recently Deleted (ms since epoch), if it was.
+    pub deleted_at: Option<i64>,
     /// Short context for search matches (secrets masked).
     pub snippet: Option<String>,
 }
@@ -128,6 +130,7 @@ pub fn summarize(c: &Contact) -> ContactSummary {
         flagged_notes: scan.flagged,
         is_conflict_copy: c.conflict_of.is_some(),
         shared_count: c.shared_links.len(),
+        deleted_at: c.deleted_at,
         snippet: None,
     }
 }

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ContactSummary } from "../types";
 
 export const LETTERS = ["All", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""), "#"];
@@ -82,7 +83,7 @@ export function ContactTable(props: {
 }
 
 /** Phone layout: big tappable rows. */
-export function MobileList(props: { contacts: ContactSummary[]; onSelect: (id: string) => void }) {
+export function MobileList(props: { contacts: ContactSummary[]; onSelect: (id: string) => void; footer?: ReactNode }) {
   return (
     <ul className="mobile-list">
       {props.contacts.map((c) => (
@@ -100,6 +101,7 @@ export function MobileList(props: { contacts: ContactSummary[]; onSelect: (id: s
         </li>
       ))}
       {props.contacts.length === 0 && <li className="muted center">No matching contacts.</li>}
+      {props.footer && <li className="mobile-list-footer">{props.footer}</li>}
     </ul>
   );
 }

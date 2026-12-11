@@ -35,6 +35,10 @@ pub struct SyncConfig {
     pub token: String,
 }
 
+/// Default number of days a contact stays restorable in *Recently Deleted*.
+pub const TRASH_RETENTION_DAYS: i64 = 30;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// Result of [`Vault::transfer_contact_to`] (share / move between vaults).
 #[derive(Debug, Clone)]
 pub struct TransferOutcome {
@@ -322,7 +326,11 @@ impl Vault {
             }
             match self.decrypt_payload(&id, &ct)? {
                 RecordPayload::Contact(c) => {
-                    self.index.upsert(&c);
+                    // Trashed contacts stay in `contacts` (so they can be
+                    // restored) but never enter the search index.
+                    if c.deleted_at.is_none() {
+                        self.index.upsert(&c);
+                    }
                     self.contacts.insert(id, c);
                 }
                 RecordPayload::Meta(m) => self.meta = m,
@@ -355,14 +363,20 @@ impl Vault {
     pub fn key_bundle(&self) -> &KeyBundle {
         &self.bundle
     }
+    /// Number of active contacts (Recently Deleted ones are not counted).
     pub fn contact_count(&self) -> usize {
-        self.contacts.len()
+        self.contacts
+            .values()
+            .filter(|c| c.deleted_at.is_none())
+            .count()
     }
+    /// Look a contact up by id. Also finds contacts in Recently Deleted.
     pub fn get_contact(&self, id: &str) -> Option<&Contact> {
         self.contacts.get(id)
     }
+    /// Active contacts (Recently Deleted ones are skipped).
     pub fn contacts(&self) -> impl Iterator<Item = &Contact> {
-        self.contacts.values()
+        self.contacts.values().filter(|c| c.deleted_at.is_none())
     }
 
     /// A–Z + text search. `letter`: `None`/`"All"`, `"A"`..`"Z"`, or `"#"`.
@@ -509,7 +523,11 @@ impl Vault {
             }
         }
         self.store_local(&c.id, &RecordPayload::Contact(c.clone()), ts)?;
-        self.index.upsert(&c);
+        if c.deleted_at.is_none() {
+            self.index.upsert(&c);
+        } else {
+            self.index.remove(&c.id);
+        }
         self.contacts.insert(c.id.clone(), c.clone());
         Ok(c)
     }
@@ -530,7 +548,115 @@ impl Vault {
         Ok(n)
     }
 
-    /// Delete (tombstone) a contact.
+    // ------------------------------------------------------------------ Recently Deleted
+
+    /// Move a contact to *Recently Deleted*. Nothing is lost: the full record
+    /// stays (encrypted) and syncs as a normal edit carrying `deleted_at`, so
+    /// every device hides it too. Trashing an already trashed contact keeps
+    /// its original deletion time.
+    pub fn trash_contact(&mut self, id: &str) -> Result<()> {
+        let mut c = self
+            .contacts
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Error::NotFound(id.into()))?;
+        if c.deleted_at.is_some() {
+            return Ok(());
+        }
+        c.deleted_at = Some(now_ms());
+        self.upsert_contact(c)?;
+        Ok(())
+    }
+
+    /// Bring a contact back from *Recently Deleted* (no-op if it is active).
+    pub fn restore_contact(&mut self, id: &str) -> Result<Contact> {
+        let mut c = self
+            .contacts
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Error::NotFound(id.into()))?;
+        if c.deleted_at.is_none() {
+            return Ok(c);
+        }
+        c.deleted_at = None;
+        self.upsert_contact(c)
+    }
+
+    /// Contacts in *Recently Deleted*, most recently deleted first.
+    pub fn list_trashed(&self) -> Result<Vec<ContactSummary>> {
+        let mut out: Vec<ContactSummary> = self
+            .contacts
+            .values()
+            .filter(|c| c.deleted_at.is_some())
+            .map(crate::search::summarize)
+            .collect();
+        out.sort_by(|a, b| {
+            b.deleted_at
+                .cmp(&a.deleted_at)
+                .then_with(|| {
+                    a.display_name
+                        .to_lowercase()
+                        .cmp(&b.display_name.to_lowercase())
+                })
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(out)
+    }
+
+    /// Number of contacts in *Recently Deleted*.
+    pub fn trash_count(&self) -> usize {
+        self.contacts
+            .values()
+            .filter(|c| c.deleted_at.is_some())
+            .count()
+    }
+
+    /// Permanently delete a contact that is in *Recently Deleted* (writes the
+    /// sealed sync tombstone). Refuses active contacts, so a stray call can
+    /// never skip the trash.
+    pub fn purge_contact(&mut self, id: &str) -> Result<()> {
+        match self.contacts.get(id) {
+            None => Err(Error::NotFound(id.into())),
+            Some(c) if c.deleted_at.is_none() => Err(Error::Invalid(
+                "only contacts in Recently Deleted can be deleted permanently".into(),
+            )),
+            Some(_) => self.delete_contact(id),
+        }
+    }
+
+    /// Permanently delete everything in *Recently Deleted*; returns how many.
+    pub fn empty_trash(&mut self) -> Result<usize> {
+        let ids: Vec<String> = self
+            .contacts
+            .values()
+            .filter(|c| c.deleted_at.is_some())
+            .map(|c| c.id.clone())
+            .collect();
+        for id in &ids {
+            self.delete_contact(id)?;
+        }
+        Ok(ids.len())
+    }
+
+    /// Permanently delete contacts that have been in *Recently Deleted* for
+    /// more than `retention_days` days; returns how many were purged.
+    pub fn purge_expired_trash(&mut self, retention_days: i64) -> Result<usize> {
+        let cutoff = now_ms().saturating_sub(retention_days.saturating_mul(DAY_MS));
+        let ids: Vec<String> = self
+            .contacts
+            .values()
+            .filter(|c| c.deleted_at.is_some_and(|t| t < cutoff))
+            .map(|c| c.id.clone())
+            .collect();
+        for id in &ids {
+            self.delete_contact(id)?;
+        }
+        Ok(ids.len())
+    }
+
+    /// Permanently delete (tombstone) a contact, skipping Recently Deleted.
+    /// Used by "move to another vault"; the UI's Delete button uses
+    /// [`Self::trash_contact`] instead.
     pub fn delete_contact(&mut self, id: &str) -> Result<()> {
         let row = self.row(id)?.ok_or_else(|| Error::NotFound(id.into()))?;
         let ts = now_ms().max(row.updated_at + 1);
@@ -617,6 +743,7 @@ impl Vault {
         let mut source = self
             .contacts
             .get(id)
+            .filter(|c| c.deleted_at.is_none())
             .cloned()
             .ok_or_else(|| Error::NotFound(id.into()))?;
         let existing_link = source
@@ -631,6 +758,7 @@ impl Vault {
         // The copy in the other vault doesn't carry this vault's share links.
         copy.shared_links.clear();
         copy.conflict_of = None;
+        copy.deleted_at = None;
         match &existing_copy {
             Some(prev) => {
                 copy.id = prev.id.clone();

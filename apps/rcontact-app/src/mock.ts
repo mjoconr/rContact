@@ -118,6 +118,7 @@ function summary(c: Contact): ContactSummary {
     flagged_notes: mockScan(c).flagged,
     is_conflict_copy: !!c.conflict_of,
     shared_count: c.shared_links?.length ?? 0,
+    deleted_at: c.deleted_at ?? null,
     snippet: null,
   };
 }
@@ -208,12 +209,18 @@ function haystack(c: Contact): string {
 }
 
 export function createMockBackend(): Backend {
-  const vaults = new Map<string, { info: VaultInfo; password: string; contacts: Map<string, Contact>; sync: { url: string; token: string } | null }>();
+  const vaults = new Map<string, MockVault>();
   const addVault = (name: string, password: string, contacts: Contact[]) => {
     const path = `/demo/${name.replace(/[^a-z0-9]+/gi, "_")}.vault`;
-    const info: VaultInfo = { path, vault_id: crypto.randomUUID(), name, custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"], contact_count: contacts.length, has_sync: false };
+    const info: VaultInfo = { path, vault_id: crypto.randomUUID(), name, custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"], contact_count: contacts.length, trash_count: 0, has_sync: false };
     vaults.set(path, { info, password, contacts: new Map(contacts.map((c) => [c.id, c])), sync: null });
     return info;
+  };
+  type MockVault = { info: VaultInfo; password: string; contacts: Map<string, Contact>; sync: { url: string; token: string } | null };
+  const recount = (v: MockVault) => {
+    const all = [...v.contacts.values()];
+    v.info.trash_count = all.filter((c) => c.deleted_at).length;
+    v.info.contact_count = all.length - v.info.trash_count;
   };
   addVault("Home Contacts (demo)", DEMO_PASSWORD, demoContacts());
   addVault("Office Contacts (demo)", DEMO_PASSWORD, demoContacts().slice(2));
@@ -242,7 +249,7 @@ export function createMockBackend(): Backend {
         throw "Wrong password — please try again (demo password is \"demo\")";
       }
       open = path;
-      v.info.contact_count = v.contacts.size;
+      recount(v);
       return delay(clone(v.info));
     },
     touchActivity: async () => {},
@@ -254,6 +261,7 @@ export function createMockBackend(): Backend {
     listContacts: async (query, letter) => {
       const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
       const out = [...cur().contacts.values()]
+        .filter((c) => !c.deleted_at)
         .filter((c) => !letter || letter === "All" || summary(c).letter === letter)
         .filter((c) => terms.every((t) => haystack(c).includes(t)))
         .sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
@@ -281,12 +289,46 @@ export function createMockBackend(): Backend {
         }
       }
       cur().contacts.set(c.id, c);
-      cur().info.contact_count = cur().contacts.size;
+      recount(cur());
       return delay(clone(c));
     },
-    deleteContact: async (id) => {
+    trashContact: async (id) => {
+      const c = cur().contacts.get(id);
+      if (!c) throw "Contact not found";
+      if (!c.deleted_at) c.deleted_at = Date.now();
+      recount(cur());
+    },
+    restoreContact: async (id) => {
+      const c = cur().contacts.get(id);
+      if (!c) throw "Contact not found";
+      delete c.deleted_at;
+      recount(cur());
+      return delay(clone(c));
+    },
+    listTrashed: async () =>
+      delay(
+        [...cur().contacts.values()]
+          .filter((c) => c.deleted_at)
+          .sort((a, b) => (b.deleted_at ?? 0) - (a.deleted_at ?? 0))
+          .map(summary),
+      ),
+    purgeContact: async (id) => {
+      const c = cur().contacts.get(id);
+      if (!c) throw "Contact not found";
+      if (!c.deleted_at) throw "Only contacts in Recently Deleted can be deleted permanently.";
       cur().contacts.delete(id);
-      cur().info.contact_count = cur().contacts.size;
+      recount(cur());
+    },
+    emptyTrash: async () => {
+      let n = 0;
+      for (const [id, c] of cur().contacts) {
+        if (c.deleted_at) {
+          cur().contacts.delete(id);
+          n++;
+        }
+      }
+      recount(cur());
+      return n;
     },
     scanNotes: async (id) => delay(mockScan(cur().contacts.get(id)!)),
     extractCredential: async (id, s) => {
@@ -326,7 +368,7 @@ export function createMockBackend(): Backend {
       if (!includeNotes) Object.assign(copy, { note1: prev?.note1 ?? "", note2: prev?.note2 ?? "", call_log: prev?.call_log ?? [] });
       if (!includeLogins) copy.credentials = prev?.credentials ?? [];
       target.contacts.set(copy.id, copy);
-      target.info.contact_count = target.contacts.size;
+      recount(target);
       const newLink = {
         target_vault_id: target.info.vault_id,
         target_vault_name: target.info.name,
@@ -338,7 +380,7 @@ export function createMockBackend(): Backend {
       const result = { target_vault_name: target.info.name, moved: !keepCopy, source_removed: false };
       if (!keepCopy) {
         cur().contacts.delete(id);
-        cur().info.contact_count = cur().contacts.size;
+        recount(cur());
         return delay({ ...result, source: null, source_removed: true });
       }
       src.shared_links = [...links.filter((l) => l !== link), newLink];

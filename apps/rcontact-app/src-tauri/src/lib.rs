@@ -171,6 +171,8 @@ struct VaultInfo {
     name: String,
     custom_labels: Vec<String>,
     contact_count: usize,
+    /// Contacts in Recently Deleted.
+    trash_count: usize,
     has_sync: bool,
 }
 
@@ -194,8 +196,16 @@ fn info(v: &Vault) -> VaultInfo {
         name: v.meta().name.clone(),
         custom_labels: v.meta().custom_labels.clone(),
         contact_count: v.contact_count(),
+        trash_count: v.trash_count(),
         has_sync: v.sync_config().ok().flatten().is_some(),
     }
+}
+
+/// Permanently remove contacts that have sat in Recently Deleted for longer
+/// than the retention period. Runs right after a vault is unlocked; a failure
+/// here must never stop the vault from opening.
+fn purge_expired_trash(v: &mut Vault) {
+    let _ = v.purge_expired_trash(rcontact_core::vault::TRASH_RETENTION_DAYS);
 }
 
 fn vault_dir(app: &AppHandle) -> CmdResult<PathBuf> {
@@ -312,9 +322,13 @@ async fn open_vault(
     let password = Zeroizing::new(password);
     let p = checked_vault_path(&app, &path)?;
     state.lock_all().await; // lock whatever was open
-    let v = blocking(move || Vault::open(&p, &password))
-        .await?
-        .map_err(friendly)?;
+    let v = blocking(move || {
+        let mut v = Vault::open(&p, &password)?;
+        purge_expired_trash(&mut v);
+        Ok::<_, rcontact_core::Error>(v)
+    })
+    .await?
+    .map_err(friendly)?;
     let i = info(&v);
     state.set_vault(v).await;
     Ok(i)
@@ -383,9 +397,33 @@ async fn save_contact(state: State<'_, AppState>, contact: Contact) -> CmdResult
     with_vault!(state, v => v.upsert_contact(contact).map_err(friendly))
 }
 
+/// The Delete button: moves the contact to Recently Deleted (restorable for
+/// 30 days). Nothing is permanently removed by this command.
 #[tauri::command]
-async fn delete_contact(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    with_vault!(state, v => v.delete_contact(&id).map_err(friendly))
+async fn trash_contact(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_vault!(state, v => v.trash_contact(&id).map_err(friendly))
+}
+
+#[tauri::command]
+async fn restore_contact(state: State<'_, AppState>, id: String) -> CmdResult<Contact> {
+    with_vault!(state, v => v.restore_contact(&id).map_err(friendly))
+}
+
+#[tauri::command]
+async fn list_trashed(state: State<'_, AppState>) -> CmdResult<Vec<ContactSummary>> {
+    with_vault!(state, v => v.list_trashed().map_err(friendly))
+}
+
+/// Permanently delete one contact that is in Recently Deleted.
+#[tauri::command]
+async fn purge_contact(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_vault!(state, v => v.purge_contact(&id).map_err(friendly))
+}
+
+/// Permanently delete everything in Recently Deleted; returns how many.
+#[tauri::command]
+async fn empty_trash(state: State<'_, AppState>) -> CmdResult<usize> {
+    with_vault!(state, v => v.empty_trash().map_err(friendly))
 }
 
 #[tauri::command]
@@ -624,13 +662,15 @@ async fn quick_unlock_vault(
     state.lock_all().await;
     let v = blocking(move || -> CmdResult<Vault> {
         let key = quick_unlock::load(&id)?;
-        Vault::open_with_key(&p, &key).map_err(|e| match e {
+        let mut v = Vault::open_with_key(&p, &key).map_err(|e| match e {
             rcontact_core::Error::WrongPassword => {
                 "The saved Quick Unlock key no longer matches — please use your master password."
                     .to_string()
             }
             other => friendly(other),
-        })
+        })?;
+        purge_expired_trash(&mut v);
+        Ok(v)
     })
     .await??;
     let i = info(&v);
@@ -1024,7 +1064,11 @@ pub fn run() {
             list_contacts,
             get_contact,
             save_contact,
-            delete_contact,
+            trash_contact,
+            restore_contact,
+            list_trashed,
+            purge_contact,
+            empty_trash,
             scan_notes,
             extract_credential,
             generate_password,

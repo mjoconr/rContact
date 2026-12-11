@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend, errorText } from "./api";
 import { AlphabetBar, ContactTable, MobileList } from "./components/ContactList";
 import { ContactDetail, type Tab } from "./components/ContactDetail";
@@ -10,7 +10,8 @@ import {
   SettingsDialog,
   MoveDialog,
 } from "./components/Dialogs";
-import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
+import { RecentlyDeleted } from "./components/RecentlyDeleted";
 import { LockScreen } from "./components/LockScreen";
 import { useIdleTimer, useIsMobile } from "./hooks";
 import type {
@@ -23,7 +24,7 @@ import type {
   VaultFile,
   VaultInfo,
 } from "./types";
-import { newContact } from "./types";
+import { newContact, TRASH_RETENTION_DAYS } from "./types";
 
 const AUTO_LOCK_MINUTES = 10;
 
@@ -111,15 +112,6 @@ export default function App() {
   );
 }
 
-type ConfirmRequest = {
-  title: string;
-  message: ReactNode;
-  confirmLabel: string;
-  cancelLabel?: string;
-  danger?: boolean;
-  onConfirm: () => void;
-};
-
 function MainWindow(props: {
   vault: VaultInfo;
   setVault: (v: VaultInfo) => void;
@@ -149,7 +141,7 @@ function MainWindow(props: {
   const [lastSynced, setLastSynced] = useState<number | null>(null);
   const [syncOffline, setSyncOffline] = useState(false);
   const [, setNowTick] = useState(0);
-  const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | null>(null);
+  const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | "trash" | null>(null);
   const toastTimer = useRef<number>(0);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
 
@@ -166,10 +158,16 @@ function MainWindow(props: {
   const refreshList = useCallback(async () => {
     try {
       setList(await backend.listContacts(query, letter === "All" ? null : letter));
+      // Keep the contact / Recently Deleted counts right after syncs and restores.
+      const fresh = await backend.vaultInfo();
+      if (fresh && (fresh.contact_count !== vault.contact_count || fresh.trash_count !== vault.trash_count)) {
+        props.setVault(fresh);
+      }
     } catch (e) {
       notify(errorText(e));
     }
-  }, [query, letter, notify]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, letter, notify, vault.contact_count, vault.trash_count]);
 
   useEffect(() => {
     const t = window.setTimeout(refreshList, 120);
@@ -265,34 +263,48 @@ function MainWindow(props: {
     const id = saved.id;
     const name = [saved.first_name, saved.last_name].filter(Boolean).join(" ") || saved.company || "this contact";
     setConfirm({
-      title: "Delete Contact?",
+      title: "Move to Recently Deleted?",
       message: (
         <>
-          Are you sure you want to permanently delete <strong>"{name}"</strong>? This cannot be undone.
+          Move <strong>"{name}"</strong> to Recently Deleted? You can restore it for {TRASH_RETENTION_DAYS} days before it is
+          permanently removed.
         </>
       ),
-      confirmLabel: "Delete Contact",
+      confirmLabel: "Move to Trash",
       danger: true,
-      onConfirm: () => void deleteContact(id),
+      onConfirm: () => void trashContact(id),
     });
   };
 
-  const deleteContact = async (id: string) => {
+  const trashContact = async (id: string) => {
     try {
-      await backend.deleteContact(id);
+      await backend.trashContact(id);
       setSelectedId(null);
       setSaved(null);
       setDraft(null);
       setScan(null);
       setMobileView("list");
       await refreshList();
-      props.setVault({ ...vault, contact_count: Math.max(0, vault.contact_count - 1) });
-      notify("Deleted");
+      notify("Moved to Recently Deleted");
       scheduleSync();
     } catch (e) {
       notify(errorText(e));
     }
   };
+
+  // Something changed in Recently Deleted (restore / permanent delete).
+  const onTrashChanged = async (message: string) => {
+    await refreshList();
+    notify(message);
+    scheduleSync();
+  };
+
+  const trashLabel = vault.trash_count > 0 ? `Recently Deleted (${vault.trash_count})` : "Recently Deleted";
+  const trashButton = (
+    <button className="trash-link" onClick={() => setDialog("trash")} title="Restore or permanently delete removed contacts">
+      🗑 {trashLabel}
+    </button>
+  );
 
   const onCancel = () => {
     if (isNew) {
@@ -521,7 +533,7 @@ function MainWindow(props: {
         mobileView === "list" || !draft ? (
           <main className="mobile-main">
             <AlphabetBar letter={letter} onLetter={setLetter} />
-            <MobileList contacts={list} onSelect={select} />
+            <MobileList contacts={list} onSelect={select} footer={trashButton} />
             <button className="fab" onClick={onNew} aria-label="New contact">
               +
             </button>
@@ -538,7 +550,10 @@ function MainWindow(props: {
             <AlphabetBar letter={letter} onLetter={setLetter} />
             <ContactTable contacts={list} selectedId={isNew ? null : selectedId} onSelect={select} />
             <footer className="statusbar">
-              {list.length} of {vault.contact_count} contacts · {vault.name}
+              <span className="statusbar-text">
+                {list.length} of {vault.contact_count} contacts · {vault.name}
+              </span>
+              {trashButton}
             </footer>
           </section>
           <section className="right-pane">
@@ -650,6 +665,14 @@ function MainWindow(props: {
             setConfirm(null);
             confirm.onConfirm();
           }}
+        />
+      )}
+      {dialog === "trash" && (
+        <RecentlyDeleted
+          onClose={() => setDialog(null)}
+          askConfirm={setConfirm}
+          onChanged={(m) => void onTrashChanged(m)}
+          notify={notify}
         />
       )}
       {dialog === "sheet" && <EmergencySheet vault={vault} onClose={() => setDialog(null)} />}

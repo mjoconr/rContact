@@ -266,6 +266,13 @@ pub struct Contact {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shared_links: Vec<SharedRecordLink>,
 
+    /// When the contact was moved to *Recently Deleted* (ms since epoch).
+    /// `None` = active. Lives inside the encrypted record, so the trash state
+    /// syncs between devices with no server or protocol change; vaults written
+    /// by older versions simply never have the key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<i64>,
+
     // --- sync metadata (also stored in clear in the envelope header) ---
     pub updated_at: i64,
     pub device_id: String,
@@ -304,6 +311,11 @@ impl Contact {
             }
         }
         String::new()
+    }
+
+    /// `true` while the contact sits in *Recently Deleted*.
+    pub fn is_trashed(&self) -> bool {
+        self.deleted_at.is_some()
     }
 
     pub fn website(&self) -> Option<&str> {

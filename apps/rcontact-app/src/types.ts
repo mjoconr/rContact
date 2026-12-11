@@ -96,6 +96,8 @@ export interface Contact {
   credentials: CredentialEntry[];
   conflict_of: string | null;
   shared_links?: SharedRecordLink[];
+  /** When the contact was moved to Recently Deleted (ms since epoch); absent/null = active. */
+  deleted_at?: number | null;
   updated_at: number;
   device_id: string;
 }
@@ -114,6 +116,8 @@ export interface ContactSummary {
   flagged_notes: boolean;
   is_conflict_copy: boolean;
   shared_count: number;
+  /** Set when the contact is in Recently Deleted (ms since epoch). */
+  deleted_at: number | null;
   snippet: string | null;
 }
 
@@ -147,6 +151,8 @@ export interface VaultInfo {
   name: string;
   custom_labels: string[];
   contact_count: number;
+  /** Contacts in Recently Deleted. */
+  trash_count: number;
   has_sync: boolean;
 }
 
@@ -344,4 +350,19 @@ export interface PlatformInfo {
   kind: "desktop" | "mobile";
   os: string;
   mobile: boolean;
+}
+
+/** Days a contact stays restorable in Recently Deleted before it is permanently removed. */
+export const TRASH_RETENTION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** "Deleted today" / "Deleted 3d ago" plus "27 days left", for the Recently Deleted list. */
+export function trashAge(deletedAt: number | null | undefined, now = Date.now()): { ago: string; left: string } {
+  const at = deletedAt ?? now;
+  const days = Math.max(0, Math.floor((now - at) / DAY_MS));
+  const leftDays = Math.max(0, Math.ceil((at + TRASH_RETENTION_DAYS * DAY_MS - now) / DAY_MS));
+  return {
+    ago: days === 0 ? "Deleted today" : `Deleted ${days}d ago`,
+    left: leftDays === 0 ? "removed soon" : leftDays === 1 ? "1 day left" : `${leftDays} days left`,
+  };
 }

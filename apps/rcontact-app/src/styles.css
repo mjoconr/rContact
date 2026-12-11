@@ -455,3 +455,31 @@ button.danger:hover:not(:disabled) { background: #8c1d18; border-color: #8c1d18;
   background: #fdecea;
 }
 .actionbar .btn-danger-ghost:disabled { opacity: 0.35; }
+
+/* ---------- Recently Deleted ---------- */
+.statusbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.statusbar-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.trash-link { background: transparent; border-color: transparent; color: var(--muted); padding: 2px 8px; font-size: 1em; white-space: nowrap; }
+.trash-link:hover:not(:disabled) { color: var(--text); border-color: var(--border); background: #fff; }
+.mobile-list-footer { padding: 10px 16px; text-align: center; }
+.mobile-list .mobile-list-footer button.trash-link { width: auto; display: inline-flex; justify-content: center; min-height: 44px; padding: 8px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
+.trash-intro { margin: 0 0 10px; }
+.trash-empty { padding: 18px 0; }
+.trash-list { list-style: none; margin: 0; padding: 0; border: 1px solid #eee; border-radius: 8px; overflow: hidden; }
+.trash-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-bottom: 1px solid #eee; }
+.trash-row:last-child { border-bottom: none; }
+.trash-row:nth-child(odd) { background: var(--row-yellow); }
+.trash-info { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.trash-name { font-weight: 600; overflow-wrap: anywhere; }
+.trash-company { color: #4a4636; font-size: 0.92em; overflow-wrap: anywhere; }
+.trash-age { color: var(--muted); font-size: 0.85em; }
+.trash-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.trash-footer { justify-content: space-between; flex-direction: row-reverse; }
+.modal .btn-danger-ghost { background: transparent; color: var(--muted); }
+.modal .btn-danger-ghost:hover:not(:disabled), .modal .btn-danger-ghost:focus-visible { color: var(--danger); border-color: var(--danger); background: #fdecea; }
+@media (max-width: 768px) {
+  .trash-row { flex-direction: column; align-items: stretch; }
+  .trash-actions { justify-content: stretch; }
+  .trash-actions button { flex: 1; min-height: 44px; }
+  .trash-footer button { min-height: 44px; }
+}

@@ -1,5 +1,15 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
+/** A pending confirmation (what the host app keeps in state while the dialog is open). */
+export type ConfirmRequest = {
+  title: string;
+  message: ReactNode;
+  confirmLabel: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+};
+
 export type ConfirmDialogProps = {
   title: string;
   message: ReactNode;
