@@ -413,6 +413,7 @@ export function createMockBackend(): Backend {
     installUpdate: async () => {
       throw new Error("Auto-updates aren't configured in this dev build.");
     },
+    onUpdateProgress: async () => () => {},
     openUrl: async (url) => {
       openUrlInBrowser(url);
     },

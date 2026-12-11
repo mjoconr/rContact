@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { backend } from "./api";
+import type { UpdateProgress } from "./types";
 
 /**
  * True when running inside the iPhone/Android app. Desktop-only features
@@ -74,3 +75,14 @@ export function maskSecrets(text: string, secrets: string[]): string {
   }
   return out;
 }
+
+/** Button / status text while an update downloads and installs. */
+export function updateProgressText(p: UpdateProgress | null): string {
+  if (p?.phase === "installing") return "Installing & restarting…";
+  if (p?.phase === "downloading" && p.total && p.total > 0) {
+    const pct = Math.min(100, Math.floor((p.downloaded * 100) / p.total));
+    return `Downloading update… ${pct}%`;
+  }
+  return "Downloading update…";
+}
+

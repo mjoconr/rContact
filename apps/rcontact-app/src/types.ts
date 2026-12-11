@@ -275,6 +275,12 @@ export function newCredential(partial: Partial<CredentialEntry> = {}): Credentia
 }
 
 /** Result of an update check (desktop builds only do real checks). */
+export interface UpdateProgress {
+  phase: "downloading" | "installing";
+  downloaded: number;
+  total?: number | null;
+}
+
 export interface UpdateStatus {
   available: boolean;
   /** The updater signing key is set up in this build. */

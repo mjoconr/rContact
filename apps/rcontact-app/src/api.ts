@@ -17,6 +17,7 @@ import type {
   SyncReport,
   TransferResult,
   TotpCode,
+  UpdateProgress,
   UpdateStatus,
   VaultFile,
   VaultInfo,
@@ -90,6 +91,8 @@ export interface Backend {
   checkForUpdate(): Promise<UpdateStatus>;
   /** Download, install and relaunch into the update. Desktop only. */
   installUpdate(): Promise<void>;
+  /** Listen for download / install progress while `installUpdate` runs. */
+  onUpdateProgress(cb: (p: UpdateProgress) => void): Promise<() => void>;
   importMdb(sourcePath: string, name: string, password: string): Promise<ImportOutcome>;
   pickImportSource(): Promise<string | null>;
   getSyncConfig(): Promise<SyncConfigView | null>;
@@ -174,6 +177,10 @@ function createTauriBackend(): Backend {
     appVersion: () => call("app_version"),
     checkForUpdate: () => call("check_for_update"),
     installUpdate: () => call("install_update"),
+    onUpdateProgress: async (cb) => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<UpdateProgress>("update-progress", (e) => cb(e.payload));
+    },
     importMdb: (sourcePath, name, password) => call("import_mdb", { sourcePath, name, password }),
     pickImportSource: async () => {
       const { open } = await import("@tauri-apps/plugin-dialog");

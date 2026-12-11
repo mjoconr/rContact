@@ -15,13 +15,14 @@ import { RecentlyDeleted } from "./components/RecentlyDeleted";
 import { MoreMenu } from "./components/MoreMenu";
 import { SearchBox } from "./components/SearchBox";
 import { LockScreen } from "./components/LockScreen";
-import { useIdleTimer, useIsMobile } from "./hooks";
+import { updateProgressText, useIdleTimer, useIsMobile } from "./hooks";
 import type {
   Contact,
   ContactSummary,
   CredentialSuggestion,
   ImportStats,
   NoteScan,
+  UpdateProgress,
   UpdateStatus,
   VaultFile,
   VaultInfo,
@@ -38,27 +39,61 @@ export default function App() {
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [installing, setInstalling] = useState(false);
   const [updateError, setUpdateError] = useState("");
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  /** Result of a manual "Check for updates" on the lock screen (null = none yet). */
+  const [manualCheck, setManualCheck] = useState<{ busy: boolean; text: string } | null>(null);
 
   // One quiet update check shortly after startup. Offline / not configured /
   // any error: stay silent — updates are never worth interrupting anyone for.
   useEffect(() => {
-    const t = window.setTimeout(() => {
-      backend
-        .checkForUpdate()
-        .then((s) => s.available && setUpdate(s))
-        .catch(() => {});
-    }, 3000);
-    return () => window.clearTimeout(t);
+    // Starts straight away so the lock screen can offer the update before login.
+    backend
+      .checkForUpdate()
+      .then((s) => s.available && setUpdate((cur) => cur ?? s))
+      .catch(() => {});
+  }, []);
+
+  // Download progress from the Rust updater (only while installing).
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let alive = true;
+    backend
+      .onUpdateProgress((p) => setUpdateProgress(p))
+      .then((u) => (alive ? (unlisten = u) : u()))
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
   }, []);
 
   const installUpdate = async () => {
     setInstalling(true);
     setUpdateError("");
+    setUpdateProgress(null);
     try {
       await backend.installUpdate(); // relaunches the app on success
     } catch (e) {
       setUpdateError(errorText(e));
       setInstalling(false);
+      setUpdateProgress(null);
+    }
+  };
+
+  // Manual check from the lock screen footer. Failures are shown quietly there.
+  const checkForUpdateNow = async () => {
+    setManualCheck({ busy: true, text: "Checking for updates…" });
+    try {
+      const s = await backend.checkForUpdate();
+      if (s.available) {
+        setUpdate(s);
+        setUpdateError("");
+        setManualCheck(null);
+      } else {
+        setManualCheck({ busy: false, text: s.message ?? "You're on the latest version." });
+      }
+    } catch {
+      setManualCheck({ busy: false, text: "Couldn't check for updates right now." });
     }
   };
 
@@ -90,7 +125,21 @@ export default function App() {
   };
 
   if (!ready) return null;
-  if (!vault) return <LockScreen preselect={preselect} onUnlocked={unlocked} />;
+  if (!vault)
+    return (
+      <LockScreen
+        preselect={preselect}
+        onUnlocked={unlocked}
+        update={update}
+        installing={installing}
+        updateError={updateError}
+        updateProgress={updateProgress}
+        manualCheck={manualCheck}
+        onInstallUpdate={installUpdate}
+        onDismissUpdate={() => setUpdate(null)}
+        onCheckForUpdate={checkForUpdateNow}
+      />
+    );
   return (
     <>
       <MainWindow
@@ -106,6 +155,7 @@ export default function App() {
         update={update}
         installing={installing}
         updateError={updateError}
+        updateProgress={updateProgress}
         onInstallUpdate={installUpdate}
         onDismissUpdate={() => setUpdate(null)}
       />
@@ -122,6 +172,7 @@ function MainWindow(props: {
   update: UpdateStatus | null;
   installing: boolean;
   updateError: string;
+  updateProgress: UpdateProgress | null;
   onInstallUpdate: () => void;
   onDismissUpdate: () => void;
 }) {
@@ -419,7 +470,7 @@ function MainWindow(props: {
       </span>
       <span className="update-actions">
         <button className="primary" onClick={props.onInstallUpdate} disabled={props.installing}>
-          {props.installing ? "Updating…" : "Update & Restart"}
+          {props.installing ? updateProgressText(props.updateProgress) : "Update & Restart"}
         </button>
         <button onClick={props.onDismissUpdate} disabled={props.installing}>
           Dismiss

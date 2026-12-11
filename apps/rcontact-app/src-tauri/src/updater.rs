@@ -5,7 +5,7 @@
 //! TestFlight / the App Store, so on mobile these commands are harmless no-ops.
 
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 /// Result of [`check_for_update`]. Serialised with camelCase-free, snake_case
 /// keys to match the rest of the UI types.
@@ -48,6 +48,28 @@ fn configured_pubkey(app: &AppHandle) -> bool {
 #[tauri::command]
 pub fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
+}
+
+/// Event name for install progress (payload: [`UpdateProgress`]).
+pub const PROGRESS_EVENT: &str = "update-progress";
+
+/// Progress of [`install_update`], sent to the UI while it downloads.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UpdateProgress {
+    /// `"downloading"` or `"installing"`.
+    pub phase: &'static str,
+    /// Bytes downloaded so far.
+    pub downloaded: u64,
+    /// Total download size when the server reports it.
+    pub total: Option<u64>,
+}
+
+/// Percentage downloaded (0-100), or `None` when the total size is unknown.
+pub fn percent(downloaded: u64, total: Option<u64>) -> Option<u8> {
+    match total {
+        Some(t) if t > 0 => Some(((downloaded.min(t) * 100) / t) as u8),
+        _ => None,
+    }
 }
 
 /// Ask the update server whether a newer version exists. Never installs anything.
@@ -117,8 +139,42 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         else {
             return Err("You're already on the latest version.".into());
         };
+        let progress_app = app.clone();
+        let done_app = app.clone();
+        let mut downloaded: u64 = 0;
+        let mut last_percent: Option<u8> = None;
+        let mut started = false;
         update
-            .download_and_install(|_chunk, _total| {}, || {})
+            .download_and_install(
+                move |chunk, total| {
+                    downloaded += chunk as u64;
+                    let pct = percent(downloaded, total);
+                    // Only tell the UI when the percentage moves (or once when unknown).
+                    if started && pct.is_some() && pct == last_percent {
+                        return;
+                    }
+                    started = true;
+                    last_percent = pct;
+                    let _ = progress_app.emit(
+                        PROGRESS_EVENT,
+                        UpdateProgress {
+                            phase: "downloading",
+                            downloaded,
+                            total,
+                        },
+                    );
+                },
+                move || {
+                    let _ = done_app.emit(
+                        PROGRESS_EVENT,
+                        UpdateProgress {
+                            phase: "installing",
+                            downloaded: 0,
+                            total: None,
+                        },
+                    );
+                },
+            )
             .await
             .map_err(|e| format!("The update failed: {e}"))?;
         app.restart();
@@ -144,6 +200,27 @@ mod tests {
         assert!(pubkey_configured(
             "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEyMzQ="
         ));
+    }
+
+    #[test]
+    fn download_percent() {
+        assert_eq!(percent(0, Some(200)), Some(0));
+        assert_eq!(percent(50, Some(200)), Some(25));
+        assert_eq!(percent(250, Some(200)), Some(100));
+        assert_eq!(percent(10, Some(0)), None);
+        assert_eq!(percent(10, None), None);
+    }
+
+    #[test]
+    fn progress_serialises_for_the_ui() {
+        let p = UpdateProgress {
+            phase: "downloading",
+            downloaded: 5,
+            total: Some(10),
+        };
+        let j = serde_json::to_value(&p).unwrap();
+        assert_eq!(j["phase"], "downloading");
+        assert_eq!(j["total"], 10);
     }
 
     #[test]

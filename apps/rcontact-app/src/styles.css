@@ -614,3 +614,32 @@ button.danger:hover:not(:disabled) { background: #8c1d18; border-color: #8c1d18;
   .confirm-dialog .modal-actions { flex-direction: column-reverse; }
   .confirm-dialog .modal-actions > button { flex: none; width: 100%; }
 }
+
+/* ---------- lock screen: pre-login app update (desktop) ---------- */
+.lock-update {
+  position: relative;
+  margin: -8px 0 18px;
+  padding: 12px 36px 12px 14px;
+  background: var(--info-bg, #e8f0fe);
+  border: 1px solid #a9c4f5;
+  border-radius: 10px;
+}
+.lock-update-text { display: flex; flex-direction: column; gap: 2px; }
+.lock-update-text .muted { font-size: 0.85em; }
+.lock-update-close {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  border: none;
+  background: none;
+  font-size: 1.3em;
+  line-height: 1;
+  padding: 4px 8px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.lock-update-actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+.lock-update-actions .primary { flex: 1 1 auto; padding: 8px 14px; }
+.lock-update-error { margin: 8px 0 0; font-size: 0.9em; overflow-wrap: anywhere; }
+.lock-update-hint { margin: 8px 0 0; }
+.lock-version { margin-top: 18px; }

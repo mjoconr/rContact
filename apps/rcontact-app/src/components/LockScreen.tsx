@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { backend, errorText } from "../api";
-import type { ImportStats, QuickUnlockStatus, VaultFile, VaultInfo } from "../types";
+import type { ImportStats, QuickUnlockStatus, UpdateProgress, UpdateStatus, VaultFile, VaultInfo } from "../types";
+import { updateProgressText } from "../hooks";
 import { ImportDialog, JoinDialog, NewVaultDialog } from "./Dialogs";
 import { ConnectVaultDialog } from "./Pairing";
 import { useIsMobileApp } from "../hooks";
@@ -17,6 +18,15 @@ export function deviceUnlockLabel(biometric: string | null): string {
 export function LockScreen(props: {
   preselect: string | null;
   onUnlocked: (v: VaultInfo, importStats?: ImportStats) => void;
+  /** Newer signed desktop version found by the shared background check (desktop only). */
+  update: UpdateStatus | null;
+  installing: boolean;
+  updateError: string;
+  updateProgress: UpdateProgress | null;
+  manualCheck: { busy: boolean; text: string } | null;
+  onInstallUpdate: () => void;
+  onDismissUpdate: () => void;
+  onCheckForUpdate: () => void;
 }) {
   const [vaults, setVaults] = useState<VaultFile[]>([]);
   const [path, setPath] = useState<string>("");
@@ -30,6 +40,16 @@ export function LockScreen(props: {
   const [usePassword, setUsePassword] = useState(false);
   const [remember, setRemember] = useState(false);
   const busyRef = useRef(false);
+  const [appVersion, setAppVersion] = useState("");
+  // Desktop only: iPhone builds update through TestFlight / the App Store.
+  const showUpdates = !mobileApp;
+
+  useEffect(() => {
+    if (!showUpdates) return;
+    backend.appVersion().then(setAppVersion).catch(() => {});
+  }, [showUpdates]);
+
+  const update = showUpdates ? props.update : null;
 
   const quickEnabled = !!quick?.supported && quick.enabled;
   const pinEnabled = !!quick?.supported && quick.pin_enabled;
@@ -119,6 +139,52 @@ export function LockScreen(props: {
   return (
     <div className="lock-screen">
       <div className="lock-card">
+        {update && (
+          <div className="lock-update" role="status" aria-live="polite">
+            {!props.installing && (
+              <button
+                type="button"
+                className="lock-update-close"
+                onClick={props.onDismissUpdate}
+                aria-label="Dismiss update"
+                title="Later"
+              >
+                ×
+              </button>
+            )}
+            <div className="lock-update-text">
+              <strong>rContact v{update.version} is available</strong>
+              <span className="muted">
+                {update.current_version ? `v${update.current_version} → ` : ""}v{update.version}
+              </span>
+            </div>
+            {props.updateError && !props.installing && (
+              <p className="error lock-update-error">{/^(the )?update failed/i.test(props.updateError) ? props.updateError : `Update failed: ${props.updateError}`}</p>
+            )}
+            <div className="lock-update-actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={props.onInstallUpdate}
+                disabled={props.installing}
+              >
+                {props.installing
+                  ? updateProgressText(props.updateProgress)
+                  : props.updateError
+                    ? "Retry Update & Restart"
+                    : "Update & Restart"}
+              </button>
+              {!props.installing && (
+                <button type="button" className="link muted-link" onClick={props.onDismissUpdate}>
+                  Later
+                </button>
+              )}
+            </div>
+            {props.installing && (
+              <p className="hint lock-update-hint">Keep rContact open — it restarts by itself, then you unlock once.</p>
+            )}
+          </div>
+        )}
         <div className="logo">
           <span className="logo-mark">☎</span>
           <div>
@@ -254,6 +320,21 @@ export function LockScreen(props: {
             <button type="button" className="link muted-link" onClick={() => setDialog("import")}>
               Import a .MDB database…
             </button>
+          </p>
+        )}
+        {showUpdates && (
+          <p className="import-link lock-version">
+            {appVersion ? `rContact v${appVersion}` : "rContact"}
+            {" · "}
+            <button
+              type="button"
+              className="link muted-link"
+              onClick={props.onCheckForUpdate}
+              disabled={!!props.manualCheck?.busy || props.installing}
+            >
+              Check for updates
+            </button>
+            {props.manualCheck && !update && <span className="lock-version-msg"> — {props.manualCheck.text}</span>}
           </p>
         )}
       </div>
