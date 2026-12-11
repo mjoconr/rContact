@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useIsMobile } from "../hooks";
 import type { Address, LabeledValue } from "../types";
 import { emptyAddress } from "../types";
 
@@ -73,6 +74,40 @@ export function TokenField(props: { label: string; value: string; onChange: (v: 
   );
 }
 
+/**
+ * Single-line value that wraps instead of truncating (phones only): a long email address or URL
+ * grows the box to as many lines as it needs. Newlines are never stored.
+ */
+function WrappingValue(props: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  inputMode?: "email" | "url" | "tel" | "text";
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [props.value]);
+  return (
+    <textarea
+      ref={ref}
+      className="list-value list-value-wrap"
+      rows={1}
+      value={props.value}
+      placeholder={props.placeholder}
+      inputMode={props.inputMode}
+      autoCapitalize="off"
+      autoCorrect="off"
+      spellCheck={false}
+      onChange={(e) => props.onChange(e.target.value.replace(/[\r\n]+/g, " "))}
+      onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+    />
+  );
+}
+
 export function LabeledList(props: {
   title: string;
   items: LabeledValue[];
@@ -81,7 +116,10 @@ export function LabeledList(props: {
   placeholder?: string;
   /** Show an "ext" column (phone numbers). */
   showExt?: boolean;
+  /** Keyboard hint for the value on phones. */
+  inputMode?: "email" | "url" | "tel" | "text";
 }) {
+  const mobile = useIsMobile();
   const set = (i: number, patch: Partial<LabeledValue>) =>
     props.onChange(props.items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
   return (
@@ -92,19 +130,28 @@ export function LabeledList(props: {
       </div>
       {props.items.length === 0 && <p className="muted">None yet.</p>}
       {props.items.map((it, i) => (
-        <div className="list-row" key={i}>
+        <div className={`list-row${props.showExt ? " has-ext" : ""}`} key={i}>
           <input
             className="list-label"
             list={`labels-${props.title}`}
             value={it.label}
             onChange={(e) => set(i, { label: e.target.value })}
           />
-          <input
-            className="list-value"
-            value={it.value}
-            placeholder={props.placeholder}
-            onChange={(e) => set(i, { value: e.target.value })}
-          />
+          {mobile ? (
+            <WrappingValue
+              value={it.value}
+              placeholder={props.placeholder}
+              inputMode={props.inputMode}
+              onChange={(v) => set(i, { value: v })}
+            />
+          ) : (
+            <input
+              className="list-value"
+              value={it.value}
+              placeholder={props.placeholder}
+              onChange={(e) => set(i, { value: e.target.value })}
+            />
+          )}
           {props.showExt && (
             <input
               className="list-ext"

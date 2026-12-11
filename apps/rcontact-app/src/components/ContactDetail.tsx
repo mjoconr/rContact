@@ -319,14 +319,14 @@ export function ContactDetail(props: {
               <Field label="Ext" value={d.phone_ext} onChange={(v) => set({ phone_ext: v })} />
               <Field label="FAX" value={d.fax} onChange={(v) => set({ fax: v })} type="tel" />
             </div>
-            <LabeledList title="Other numbers" items={d.phones} labels={PHONE_LABELS} onChange={(phones) => set({ phones })} showExt />
+            <LabeledList title="Other numbers" items={d.phones} labels={PHONE_LABELS} onChange={(phones) => set({ phones })} showExt inputMode="tel" />
           </div>
         )}
         {props.tab === "Email" && (
           <div>
             <Field label={`Main email (${d.email_type || "Internet"})`} value={d.email} onChange={(v) => set({ email: v })} type="email" />
-            <LabeledList title="Other email" items={d.emails} labels={EMAIL_LABELS} onChange={(emails) => set({ emails })} />
-            <LabeledList title="Web sites" items={d.websites} labels={["Web Site", "WWW Page"]} onChange={(websites) => set({ websites })} />
+            <LabeledList title="Other email" items={d.emails} labels={EMAIL_LABELS} onChange={(emails) => set({ emails })} inputMode="email" />
+            <LabeledList title="Web sites" items={d.websites} labels={["Web Site", "WWW Page"]} onChange={(websites) => set({ websites })} inputMode="url" />
             <LabeledList title="Dates" items={d.dates} labels={["Birthday", "Anniversary"]} onChange={(dates) => set({ dates })} />
           </div>
         )}

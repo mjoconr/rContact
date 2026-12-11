@@ -91,7 +91,8 @@ button.big { padding: 12px; font-size: 1.1em; }
 .tb-group { display: flex; align-items: center; gap: 6px; }
 .app-mark { font-size: 1.4em; }
 .vault-select { font-weight: 600; max-width: 260px; }
-.search { flex: 1; min-width: 120px; padding: 7px 12px; border-radius: 18px; }
+.search-box { flex: 1; min-width: 120px; position: relative; display: flex; align-items: center; }
+.search { flex: 1; width: 100%; min-width: 0; padding: 7px 12px; border-radius: 18px; }
 .sync-status { font-size: 0.85em; color: var(--muted); min-width: 90px; }
 .lock-btn { font-weight: 600; }
 
@@ -191,7 +192,8 @@ table.stats td:last-child { text-align: right; font-weight: 600; padding-left: 2
 /* ---------- mobile (iPhone) ---------- */
 .app.mobile { font-size: 17px; }
 .app.mobile .topbar { flex-wrap: wrap; }
-.app.mobile .search { order: 3; flex-basis: 100%; padding: 10px 14px; font-size: 1em; }
+.app.mobile .search-box { order: 3; flex-basis: 100%; }
+.app.mobile .search { padding: 10px 14px; font-size: 1em; }
 .app.mobile .vault-select { max-width: 48vw; }
 .mobile-main, .mobile-detail { flex: 1; display: flex; flex-direction: column; min-height: 0; background: #fff; }
 .mobile-main .alpha { flex-wrap: nowrap; overflow-x: auto; }
@@ -482,4 +484,127 @@ button.danger:hover:not(:disabled) { background: #8c1d18; border-color: #8c1d18;
   .trash-actions { justify-content: stretch; }
   .trash-actions button { flex: 1; min-height: 44px; }
   .trash-footer button { min-height: 44px; }
+}
+
+/* ====================================================================
+   iPhone polish (phone layout = .app.mobile, i.e. viewport < 768px)
+   ==================================================================== */
+
+/* ---------- search: clear (×) + voice buttons ---------- */
+.search::-webkit-search-cancel-button,
+.search::-webkit-search-decoration,
+.search::-webkit-search-results-button { -webkit-appearance: none; appearance: none; display: none; }
+.search-actions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 2px; }
+.search-actions button { padding: 0; min-width: 32px; min-height: 32px; height: 32px; border-radius: 16px; border-color: transparent; background: transparent; color: var(--muted); line-height: 1; font-size: 0.95em; }
+.search-actions .search-clear { background: #e3dfd3; color: var(--text); width: 26px; min-width: 26px; min-height: 26px; height: 26px; font-size: 0.8em; margin-right: 2px; }
+.search-actions .search-mic.listening { background: #fdecea; color: var(--danger); animation: mic-pulse 1.1s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { opacity: 0.55; } }
+.search-box.has-text .search { padding-right: 40px; }
+.search-box.has-mic .search { padding-right: 42px; }
+.search-box.has-text.has-mic .search { padding-right: 76px; }
+.app.mobile .search-actions { right: 6px; }
+.app.mobile .search-actions button { min-width: 40px; min-height: 40px; height: 40px; border-radius: 20px; font-size: 1.05em; }
+.app.mobile .search-actions .search-clear { width: 34px; min-width: 34px; min-height: 34px; height: 34px; font-size: 0.9em; margin-right: 0; }
+.app.mobile .search-box.has-text .search { padding-right: 52px; }
+.app.mobile .search-box.has-mic .search { padding-right: 54px; }
+.app.mobile .search-box.has-text.has-mic .search { padding-right: 96px; }
+
+/* ---------- phone top bar ---------- */
+.app.mobile .topbar { gap: 8px; }
+.app.mobile .topbar .tb-group:first-child { flex: 1 1 0; min-width: 0; }
+.app.mobile .vault-select { flex: 1 1 auto; min-width: 0; max-width: none; }
+.app.mobile .topbar .tb-group:last-child { flex: 0 0 auto; }
+.app.mobile .topbar .tb-group:last-child button { padding-left: 10px; padding-right: 10px; }
+
+/* ---------- phone detail toolbar: Back | Cancel Save ⋯ ---------- */
+.actionbar-mobile { flex-wrap: nowrap; gap: 8px; overflow: visible; }
+.mobile-detail .actionbar-mobile { overflow: visible; }
+.actionbar-mobile button { min-width: 0; min-height: 44px; padding: 0 16px; }
+.actionbar-mobile .back { padding-left: 10px; padding-right: 14px; }
+.actionbar-mobile .unsaved { margin: 0; font-size: 1.1em; }
+.more-menu { position: relative; flex: 0 0 auto; }
+.actionbar-mobile .more-btn { width: 44px; padding: 0; font-size: 1.5em; line-height: 1; font-weight: 700; letter-spacing: 0; }
+.more-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 220px; max-width: calc(100vw - 20px); background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 6px; display: flex; flex-direction: column; }
+.more-popover .more-item { width: 100%; min-height: 48px; padding: 0 14px; text-align: left; border: none; background: transparent; border-radius: 8px; font-size: 1.02em; }
+.more-popover .more-item:hover:not(:disabled), .more-popover .more-item:focus-visible { background: #f1efe8; }
+.more-popover .more-item.separated { margin-top: 6px; border-top: 1px solid #eee9da; border-radius: 0 0 8px 8px; padding-top: 2px; }
+.more-popover .more-item.danger-item { color: var(--danger); font-weight: 600; }
+.more-popover .more-item.danger-item:hover:not(:disabled), .more-popover .more-item.danger-item:focus-visible { background: #fdecea; }
+.more-popover .more-item:disabled { opacity: 0.4; }
+
+/* ---------- phone tab strip: every tab visible, no scrolling ---------- */
+.app.mobile .tabs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; padding: 6px 4px 0; overflow: hidden; }
+.app.mobile .tabs button { min-width: 0; min-height: 44px; padding: 6px 1px; font-size: 12px; line-height: 1.15; white-space: normal; overflow-wrap: normal; word-break: keep-all; text-align: center; border-radius: 8px 8px 0 0; position: relative; display: flex; align-items: center; justify-content: center; }
+.app.mobile .tabs button.active { color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
+.app.mobile .tabs .tab-badge { position: absolute; top: 1px; right: 0; margin: 0; min-width: 14px; padding: 0 3px; font-size: 9px; line-height: 14px; }
+
+/* ---------- phone multi-value rows: label + ✕ on top, full-width value below ---------- */
+.app.mobile .list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px;
+  grid-template-areas: "label remove" "value value";
+  gap: 6px 8px;
+  align-items: center;
+  padding: 10px;
+  margin-bottom: 10px;
+  background: #fbfaf6;
+  border: 1px solid #eee9da;
+  border-radius: 10px;
+}
+.app.mobile .list-row .list-label { grid-area: label; flex: none; width: 100%; font-size: 14px; min-height: 40px; }
+.app.mobile .list-row .list-value { grid-area: value; width: 100%; min-height: 44px; }
+.app.mobile .list-row textarea.list-value { display: block; resize: none; overflow: hidden; overflow-wrap: anywhere; word-break: break-all; line-height: 1.35; padding: 10px 8px; font-family: inherit; }
+.app.mobile .list-row .icon-btn.danger { background: transparent; border-color: transparent; color: var(--danger); font-size: 1.1em; }
+.app.mobile .list-row .icon-btn { grid-area: remove; justify-self: end; min-height: 40px; min-width: 44px; }
+.app.mobile .list-row.has-ext { grid-template-areas: "label remove" "value ext"; grid-template-columns: minmax(0, 1fr) 96px; }
+.app.mobile .list-row.has-ext .list-ext { grid-area: ext; width: 100%; min-height: 44px; }
+.app.mobile .list-editor-head .list-label { flex: 1 1 auto; width: auto; min-width: 0; }
+.app.mobile .list-editor, .app.mobile .address-editor { padding: 10px; }
+.app.mobile .tab-body { overflow-x: hidden; }
+.app.mobile .login-card { padding: 12px; }
+.app.mobile .big-row input { min-width: 0; width: 100%; }
+.app.mobile .login-head { flex-wrap: wrap; }
+.app.mobile .login-label { min-width: 0; }
+.app.mobile .login-notes { min-width: 0; }
+
+/* ---------- phone modals: never wider than the screen ---------- */
+.modal-backdrop { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 767px) {
+  .modal { width: 100%; max-width: 100%; }
+  .modal.wide { width: 100%; max-width: 100%; }
+  .modal-head h2 { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+  .modal-head { gap: 8px; }
+  .modal-body { overflow-wrap: anywhere; overflow-x: hidden; }
+  .modal-body input, .modal-body select, .modal-body textarea { max-width: 100%; }
+  .modal-actions { flex-wrap: wrap; justify-content: stretch !important; }
+  .modal-actions > button { flex: 1 1 auto; min-height: 44px; white-space: normal; }
+  .modal-actions > button.link { flex: 1 1 100%; text-align: center; }
+  .pair-summary { grid-template-columns: minmax(0, 1fr); }
+  .pair-summary dd { overflow-wrap: anywhere; }
+  .login-foot > button { flex: 1 1 auto; }
+
+  /* Settings / Recently Deleted: a full-screen sheet below the status bar */
+  .modal-backdrop:has(.modal.wide) { padding: 0; overflow: hidden; background: rgba(30, 28, 20, .45); }
+  .modal.wide {
+    position: fixed;
+    inset: 0;
+    height: 100%;
+    border-radius: 0;
+    box-shadow: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .modal.wide .modal-head { z-index: 3; padding-top: max(12px, env(safe-area-inset-top)); padding-bottom: 10px; }
+  .modal.wide .modal-body { padding-bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px)); }
+  .token-field-row .token-paste { margin-bottom: 8px; min-height: 44px; align-self: flex-end; }
+  .token-field-row .field { min-width: 0; }
+  .confirm-dialog { margin-top: auto; margin-bottom: auto; }
+  .confirm-backdrop { align-items: center; }
+  .confirm-dialog .modal-actions { flex-direction: column-reverse; }
+  .confirm-dialog .modal-actions > button { flex: none; width: 100%; }
 }

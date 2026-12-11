@@ -12,6 +12,8 @@ import {
 } from "./components/Dialogs";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
 import { RecentlyDeleted } from "./components/RecentlyDeleted";
+import { MoreMenu } from "./components/MoreMenu";
+import { SearchBox } from "./components/SearchBox";
 import { LockScreen } from "./components/LockScreen";
 import { useIdleTimer, useIsMobile } from "./hooks";
 import type {
@@ -426,6 +428,9 @@ function MainWindow(props: {
     </div>
   );
 
+  // On a phone the search box only belongs to the contact list; inside a contact it just eats height.
+  const hideSearch = mobile && !!draft && mobileView === "detail";
+
   const topBar = (
     <>
     {updateBanner}
@@ -446,14 +451,9 @@ function MainWindow(props: {
           </>
         )}
       </div>
-      <input
-        className="search"
-        type="search"
-        placeholder="🔍 Search names, phones, notes…"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        aria-label="Search"
-      />
+      {!hideSearch && (
+        <SearchBox value={query} onChange={setQuery} />
+      )}
       <div className="tb-group">
         <button onClick={onSync} disabled={syncState.busy} title={syncText}>
           {syncState.busy ? "⟳ Syncing…" : "⟳ Sync"}
@@ -470,21 +470,43 @@ function MainWindow(props: {
     </>
   );
 
+  const goBack = () =>
+    confirmDiscard(() => {
+      setMobileView("list");
+      setDraft(saved);
+    });
+  const onMove = () => (dirty ? notify("Please Save your changes first.") : setDialog("share"));
+  const canActOnSaved = !isNew && !!saved;
+
+  // Phone toolbar: Back on the left, Cancel (only while editing) + Save on the right, and the
+  // rarely used / risky actions tucked in a "⋯" menu so Delete can't be hit by accident.
+  const mobileActionBar = (
+    <div className="actionbar actionbar-mobile">
+      <button className="back" onClick={goBack}>
+        ‹ Back
+      </button>
+      <span className="actionbar-spacer" aria-hidden="true" />
+      {dirty && (
+        <span className="unsaved" role="status" aria-label="Unsaved changes">
+          ●
+        </span>
+      )}
+      {(dirty || isNew) && <button onClick={onCancel}>Cancel</button>}
+      <button className="primary" onClick={onSave} disabled={!dirty && !isNew}>
+        Save
+      </button>
+      <MoreMenu
+        items={[
+          { key: "new", label: "New contact", onSelect: onNew },
+          { key: "move", label: "Move to vault…", onSelect: onMove, disabled: !canActOnSaved },
+          { key: "delete", label: "Delete contact", onSelect: onDelete, disabled: !canActOnSaved, danger: true, separated: true },
+        ]}
+      />
+    </div>
+  );
+
   const actionBar = (
     <div className="actionbar">
-      {mobile && (
-        <button
-          className="back"
-          onClick={() =>
-            confirmDiscard(() => {
-              setMobileView("list");
-              setDraft(saved);
-            })
-          }
-        >
-          ‹ Back
-        </button>
-      )}
       <button onClick={onNew}>New</button>
       <button className="primary" onClick={onSave} disabled={!dirty && !isNew}>
         Save
@@ -493,8 +515,8 @@ function MainWindow(props: {
         Cancel
       </button>
       <button
-        onClick={() => (dirty ? notify("Please Save your changes first.") : setDialog("share"))}
-        disabled={isNew || !saved}
+        onClick={onMove}
+        disabled={!canActOnSaved}
         title="Move this contact to another vault (e.g. a shared company vault)"
       >
         ⇪ Move…
@@ -540,7 +562,7 @@ function MainWindow(props: {
           </main>
         ) : (
           <main className="mobile-detail">
-            {actionBar}
+            {mobileActionBar}
             {detail}
           </main>
         )
