@@ -9,9 +9,14 @@ import { useIsMobileApp } from "../hooks";
 /** Vault paths that already had their automatic Face ID prompt this app session. */
 const autoPrompted = new Set<string>();
 
-/** Button text for the device unlock ("Unlock with Face ID / Passcode" on iPhone). */
-export function deviceUnlockLabel(biometric: string | null): string {
+/**
+ * Button text for the device unlock: "Unlock with Face ID / Passcode" on iPhone,
+ * "Unlock with Touch ID" (or Apple Watch / Mac Password) on a Mac, and the
+ * generic "Quick Unlock" for the Windows / Linux keychain.
+ */
+export function deviceUnlockLabel(biometric: string | null, mobile = true): string {
   if (!biometric) return "⚡ Quick Unlock";
+  if (!mobile) return `🔐 Unlock with ${biometric}`;
   return biometric === "Passcode" ? "🔐 Unlock with Passcode" : `🔐 Unlock with ${biometric} / Passcode`;
 }
 
@@ -54,6 +59,8 @@ export function LockScreen(props: {
   const quickEnabled = !!quick?.supported && quick.enabled;
   const pinEnabled = !!quick?.supported && quick.pin_enabled;
   // iPhone: when a shortcut is set up, lead with it and tuck the master password away.
+  // Mac: the desktop reports "Touch ID" / "Apple Watch" / "Mac Password" for its system prompt.
+  const macAuth = !mobileApp && !!quick?.supported && !!quick.biometric;
   const shortcutFirst = mobileApp && (quickEnabled || pinEnabled) && !usePassword;
 
   useEffect(() => {
@@ -103,9 +110,13 @@ export function LockScreen(props: {
       }
     });
 
-  // Offer Face ID once, automatically, when the iPhone lock screen opens.
+  // Offer Face ID (iPhone) or Touch ID / Apple Watch (Mac) once, automatically,
+  // when the lock screen opens. The password form stays usable underneath, and
+  // a cancelled prompt just leaves the button to try again. A Mac without Touch
+  // ID or Watch (password-only prompt) is never auto-prompted.
   useEffect(() => {
-    if (!mobileApp || !quickEnabled || !quick?.biometric || autoPrompted.has(path)) return;
+    const auto = mobileApp || quick?.biometric === "Touch ID" || quick?.biometric === "Apple Watch";
+    if (!auto || !quickEnabled || !quick?.biometric || autoPrompted.has(path)) return;
     autoPrompted.add(path);
     quickUnlock();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -218,7 +229,7 @@ export function LockScreen(props: {
             </label>
             {shortcutFirst && quickEnabled && (
               <button className="primary big quick-unlock" type="button" onClick={quickUnlock} disabled={busy}>
-                {busy ? "Unlocking…" : deviceUnlockLabel(quick?.biometric ?? null)}
+                {busy ? "Unlocking…" : deviceUnlockLabel(quick?.biometric ?? null, mobileApp)}
               </button>
             )}
             {pinEnabled && (shortcutFirst || !mobileApp) && (
@@ -273,11 +284,18 @@ export function LockScreen(props: {
                     onChange={(e) => setPw(e.target.value)}
                   />
                 </label>
-                {mobileApp && quick?.supported && !quick.enabled && (
+                {(mobileApp || macAuth) && quick?.supported && !quick.enabled && (
                   <label className="chk secondary-chk remember-quick">
                     <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
                     <span>
-                      Unlock with {quick.biometric === "Passcode" || !quick.biometric ? "the iPhone passcode" : `${quick.biometric} / Passcode`}{" "}
+                      Unlock with{" "}
+                      {mobileApp
+                        ? quick.biometric === "Passcode" || !quick.biometric
+                          ? "the iPhone passcode"
+                          : `${quick.biometric} / Passcode`
+                        : quick.biometric === "Touch ID"
+                          ? "Touch ID / Apple Watch"
+                          : quick.biometric}{" "}
                       next time
                     </span>
                   </label>
@@ -288,7 +306,7 @@ export function LockScreen(props: {
                 </button>
                 {quickEnabled && (
                   <button className="big quick-unlock" type="button" onClick={quickUnlock} disabled={busy}>
-                    {deviceUnlockLabel(quick?.biometric ?? null)}
+                    {deviceUnlockLabel(quick?.biometric ?? null, mobileApp)}
                   </button>
                 )}
               </>

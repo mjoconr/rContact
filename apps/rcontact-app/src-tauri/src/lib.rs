@@ -596,7 +596,7 @@ struct QuickUnlockStatus {
     /// An app PIN is set for this vault on this device.
     pin_enabled: bool,
     /// What the device prompt is called on this device ("Face ID", "Touch ID",
-    /// "Passcode"), or None when no prompt is shown (desktop keychain).
+    /// "Passcode", "Mac Password"), or None when no prompt is shown.
     biometric: Option<String>,
 }
 
@@ -626,7 +626,13 @@ fn device_auth_label(app: &AppHandle) -> Option<String> {
     }
 }
 
-#[cfg(not(mobile))]
+/// macOS: `Touch ID` (or `Mac Password` when there is no finger scanner).
+#[cfg(target_os = "macos")]
+fn device_auth_label(_app: &AppHandle) -> Option<String> {
+    quick_unlock::macos_biometric_label().map(str::to_string)
+}
+
+#[cfg(not(any(mobile, target_os = "macos")))]
 fn device_auth_label(_app: &AppHandle) -> Option<String> {
     None
 }
@@ -654,7 +660,15 @@ async fn device_auth(app: &AppHandle, reason: &str) -> CmdResult<()> {
     .await?
 }
 
-#[cfg(not(mobile))]
+/// macOS: Touch ID (with "Use Password…" fallback to the Mac login password),
+/// run on a worker thread so the main thread keeps pumping the sheet's events.
+#[cfg(target_os = "macos")]
+async fn device_auth(_app: &AppHandle, reason: &str) -> CmdResult<()> {
+    let reason = reason.to_string();
+    blocking(move || quick_unlock::macos_authenticate(&reason)).await?
+}
+
+#[cfg(not(any(mobile, target_os = "macos")))]
 async fn device_auth(_app: &AppHandle, _reason: &str) -> CmdResult<()> {
     Ok(())
 }
@@ -714,7 +728,7 @@ async fn set_quick_unlock(
         v.key_bundle().unlock(&password).map_err(friendly)?;
         Ok::<_, String>((v.vault_id().to_string(), v.export_data_key()))
     })?;
-    device_auth(&app, "Turn on Face ID / passcode unlock for rContact").await?;
+    device_auth(&app, "Turn on quick unlock for rContact").await?;
     quick_unlock::store(&id, &key)?;
     quick_unlock::set_marker(&dir, &id, true)
 }

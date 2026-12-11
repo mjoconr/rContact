@@ -4,7 +4,7 @@
 //!
 //! | Platform | Store | Extra gate |
 //! |---|---|---|
-//! | macOS   | login Keychain (`keyring` apple-native) | Keychain access control of the signed app; no Touch ID prompt yet |
+//! | macOS   | login Keychain (`keyring` apple-native) | Touch ID with Mac-password fallback (`LocalAuthentication`, checked in Rust before the key is read or stored) |
 //! | Windows | Credential Manager (`keyring` windows-native) | tied to the Windows user login; no Windows Hello prompt yet |
 //! | Linux   | Secret Service (GNOME Keyring / KWallet) over D-Bus | none; gracefully unavailable when no keyring daemon runs |
 //! | iOS     | data-protection Keychain, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (`security-framework`) | Face ID with device-passcode fallback (`tauri-plugin-biometric`, checked in Rust before the key is read) |
@@ -133,6 +133,132 @@ pub fn check_pin(pin: &str) -> Result<(), String> {
         Err(format!(
             "The PIN must be {PIN_MIN_DIGITS}–{PIN_MAX_DIGITS} digits (6 or more is recommended)."
         ))
+    }
+}
+
+// ------------------------------------------------------- macOS Touch ID / Watch
+
+/// What the macOS prompt is called: `Touch ID` when the Mac has an enrolled
+/// finger scanner, `Apple Watch` when only a nearby unlocked Apple Watch can
+/// approve, `Mac Password` when only the login password can be asked for, and
+/// `None` when nothing can be evaluated.
+#[cfg(target_os = "macos")]
+pub fn macos_biometric_label() -> Option<&'static str> {
+    use objc2_local_authentication::{LAContext, LAPolicy};
+    // SAFETY: plain LAContext calls on a fresh, thread-confined context.
+    unsafe {
+        let ctx = LAContext::new();
+        if ctx
+            .canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthenticationWithBiometrics)
+            .is_ok()
+        {
+            Some("Touch ID")
+        } else if ctx
+            .canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthenticationWithBiometricsOrCompanion)
+            .is_ok()
+        {
+            Some("Apple Watch")
+        } else if ctx
+            .canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthentication)
+            .is_ok()
+        {
+            Some("Mac Password")
+        } else {
+            None
+        }
+    }
+}
+
+/// Outcome of one `evaluatePolicy` round: `Err(code)` is the `LAError` code.
+#[cfg(target_os = "macos")]
+fn macos_evaluate(policy: objc2_local_authentication::LAPolicy, reason: &str) -> Result<(), isize> {
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSError, NSString};
+    use objc2_local_authentication::LAContext;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // Code used when no NSError comes back (never a real LAError code).
+    const NO_ERROR_CODE: isize = isize::MIN;
+
+    let (tx, rx) = mpsc::channel::<Result<(), isize>>();
+    let reply = RcBlock::new(move |ok: Bool, err: *mut NSError| {
+        let result = if ok.as_bool() {
+            Ok(())
+        } else if err.is_null() {
+            Err(NO_ERROR_CODE)
+        } else {
+            // SAFETY: LocalAuthentication passes a valid NSError when `ok` is NO.
+            Err(unsafe { (*err).code() })
+        };
+        let _ = tx.send(result);
+    });
+    let reason = NSString::from_str(reason);
+    // SAFETY: the block only sends on a channel (Send); the context outlives
+    // the evaluation because we wait for the reply (or invalidate) below.
+    let ctx = unsafe { LAContext::new() };
+    unsafe { ctx.evaluatePolicy_localizedReason_reply(policy, &reason, &reply) };
+    // Generous cap so a lost reply can never hang the app forever.
+    let out = rx
+        .recv_timeout(Duration::from_secs(300))
+        .unwrap_or(Err(NO_ERROR_CODE));
+    // SAFETY: ends any evaluation still pending (e.g. after a timeout).
+    unsafe { ctx.invalidate() };
+    out
+}
+
+/// Ask for Touch ID or a nearby Apple Watch (double-click the side button),
+/// with the Mac login password as the fallback. **Blocks** until the user
+/// answers, so call it from a worker thread (never the main thread, which has to
+/// run the sheet's events).
+///
+/// `LAPolicyDeviceOwnerAuthentication` alone covers Touch ID and the password
+/// but not the Watch, so the Touch ID / Watch policy goes first. If the user
+/// taps "Use Password…" (or neither Touch ID nor a Watch is usable) the same
+/// request is repeated with the Touch ID / password policy, which shows the
+/// Mac password prompt.
+#[cfg(target_os = "macos")]
+pub fn macos_authenticate(reason: &str) -> Result<(), String> {
+    use objc2_local_authentication::{LAContext, LAError, LAPolicy};
+
+    // SAFETY: plain LAContext call on a fresh, thread-confined context.
+    let touch_or_watch = unsafe {
+        LAContext::new()
+            .canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthenticationWithBiometricsOrCompanion)
+            .is_ok()
+    };
+    if touch_or_watch {
+        match macos_evaluate(
+            LAPolicy::DeviceOwnerAuthenticationWithBiometricsOrCompanion,
+            reason,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(code) if LAError(code) == LAError::UserFallback => {}
+            Err(code) => return Err(macos_error_message(code)),
+        }
+    }
+    macos_evaluate(LAPolicy::DeviceOwnerAuthentication, reason).map_err(macos_error_message)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_error_message(code: isize) -> String {
+    use objc2_local_authentication::LAError;
+    match LAError(code) {
+        LAError::UserCancel | LAError::SystemCancel | LAError::AppCancel => {
+            "Touch ID cancelled".to_string()
+        }
+        LAError::AuthenticationFailed => "Touch ID didn't recognise you.".to_string(),
+        LAError::PasscodeNotSet => {
+            "Set a Mac login password first — Touch ID needs one.".to_string()
+        }
+        LAError::BiometryNotAvailable | LAError::BiometryNotEnrolled => {
+            "Touch ID isn't set up on this Mac.".to_string()
+        }
+        LAError::BiometryLockout => {
+            "Touch ID is locked — use your Mac password instead.".to_string()
+        }
+        other => format!("Touch ID check didn't complete (code {}).", other.0),
     }
 }
 

@@ -218,10 +218,16 @@ export function SettingsDialog(props: {
     backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
   }, []);
   const reloadQuick = () => backend.quickUnlockStatus(null).then(setQuick).catch(() => setQuick(null));
+  // Mac: "Touch ID" / "Apple Watch" / "Mac Password" come from the system prompt.
+  const macAuth = !mobileApp && !!quick?.biometric;
   const deviceName = quick?.biometric
-    ? quick.biometric === "Passcode"
-      ? "iPhone passcode"
-      : `${quick.biometric} / Passcode`
+    ? macAuth
+      ? quick.biometric === "Touch ID"
+        ? "Touch ID / Apple Watch"
+        : quick.biometric
+      : quick.biometric === "Passcode"
+        ? "iPhone passcode"
+        : `${quick.biometric} / Passcode`
     : "Quick Unlock";
   const setQuickUnlock = async (enabled: boolean) => {
     setQuickMsg("");
@@ -392,11 +398,19 @@ export function SettingsDialog(props: {
       </div>
       {quick?.supported && (
         <>
-          <h3>{mobileApp ? "Security — Face ID & PIN" : "Quick Unlock"}</h3>
+          <h3>
+            {mobileApp
+              ? "Security — Face ID & PIN"
+              : macAuth && quick?.biometric !== "Mac Password"
+                ? "Touch ID & PIN"
+                : "Quick Unlock"}
+          </h3>
           <p className="hint">
             {mobileApp
               ? `Open this vault without typing the master password. The vault key is kept in this iPhone's Keychain (this device only — never iCloud or backups) and is only released after ${deviceName}. Your master password still works and is needed after a password change.`
-              : "Open this vault on this device without typing the master password. The vault key is kept in your system's keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this computer account could open the vault — only turn this on for a device you alone use."}
+              : macAuth
+                ? `Open this vault without typing the master password. The vault key is kept in the macOS Keychain and is only released after ${deviceName === "Touch ID / Apple Watch" ? "Touch ID or your Apple Watch (double-click its side button)" : deviceName}, or your Mac login password as the fallback. Your master password still works and is needed after a password change.`
+                : "Open this vault on this device without typing the master password. The vault key is kept in your system's keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this computer account could open the vault — only turn this on for a device you alone use."}
           </p>
           {!(quick.enabled && quick.pin_enabled) && (
             <Field
@@ -408,7 +422,7 @@ export function SettingsDialog(props: {
             />
           )}
           <div className="security-sub">
-            <strong>{mobileApp ? `Unlock with ${deviceName}` : "Quick Unlock"}</strong> — {quick.enabled ? "On" : "Off"}
+            <strong>{mobileApp || macAuth ? `Unlock with ${deviceName}` : "Quick Unlock"}</strong> — {quick.enabled ? "On" : "Off"}
           </div>
           <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
             {quick.enabled ? (

@@ -352,7 +352,7 @@ export interface QuickUnlockStatus {
   enabled: boolean;
   /** An app PIN is set for this vault on this device. */
   pin_enabled: boolean;
-  /** Name of the device prompt ("Face ID", "Touch ID", "Passcode"); null on desktop. */
+  /** Name of the device prompt ("Face ID", "Touch ID", "Apple Watch", "Mac Password", "Passcode"); null on Windows / Linux. */
   biometric: string | null;
 }
 

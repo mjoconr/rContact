@@ -53,6 +53,12 @@ security-framework = "3"
 # user turns it on. iOS/Android builds don't include it (see README).
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
+# Touch ID (with Mac-password fallback) before the stored key is used. Same
+# objc2 / block2 versions Tauri already pulls in, so no new crate trees.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
+block2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
