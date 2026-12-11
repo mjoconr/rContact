@@ -1,0 +1,21 @@
+[package]
+name = "tauri-plugin-voice-search"
+description = "Native iOS voice search (Apple Speech / SFSpeechRecognizer) for rContact's search box"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+# Required by tauri-plugin's build script (one plugin per `links` name).
+links = "tauri-plugin-voice-search"
+exclude = ["/ios/.build", "/ios/.tauri"]
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde.workspace = true
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -6,5 +6,9 @@
 	<string>rContact uses Face ID to unlock your vault.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>rContact uses the camera only to scan the setup QR code shown by your computer.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>rContact uses the microphone only when you tap voice search to dictate a contact name.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>rContact uses Apple Speech Recognition to turn your spoken search into text.</string>
 </dict>
 </plist>

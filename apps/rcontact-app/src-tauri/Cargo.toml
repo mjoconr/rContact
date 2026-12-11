@@ -27,6 +27,8 @@ tauri-plugin-opener = "2"
 url.workspace = true
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 base64.workspace = true
+# Native iPhone voice search (Apple Speech); a no-op stub on desktop.
+tauri-plugin-voice-search.workspace = true
 
 # Desktop-only: auto-update + relaunch, and the METZ .MDB importer (it shells out
 # to mdbtools). Not compiled for iOS/Android (those ship through TestFlight /

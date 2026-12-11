@@ -20,6 +20,8 @@ import type {
   UpdateProgress,
   UpdateStatus,
   VaultFile,
+  VoiceAvailability,
+  VoiceEvent,
   VaultInfo,
 } from "./types";
 import { createMockBackend } from "./mock";
@@ -114,6 +116,12 @@ export interface Backend {
   scanSetupQr(): Promise<string>;
   /** Close the camera view if a scan is running. */
   cancelScan(): Promise<void>;
+  /** iPhone: native Apple Speech voice search is usable (desktop/browser: false, mic hidden). */
+  voiceSearchAvailable(): Promise<VoiceAvailability>;
+  /** Start dictation; partial/final text and listening state stream to `onEvent`. */
+  voiceSearchStart(onEvent: (e: VoiceEvent) => void): Promise<void>;
+  /** Stop dictation now, keeping what was heard. */
+  voiceSearchStop(): Promise<void>;
 }
 
 export function isTauri(): boolean {
@@ -217,6 +225,14 @@ function createTauriBackend(): Backend {
       const scanner = await import("@tauri-apps/plugin-barcode-scanner");
       await scanner.cancel();
     },
+    voiceSearchAvailable: () => call("voice_search_available"),
+    voiceSearchStart: async (onEvent) => {
+      const { Channel } = await core;
+      const channel = new Channel<VoiceEvent>();
+      channel.onmessage = onEvent;
+      await call("voice_search_start", { onEvent: channel });
+    },
+    voiceSearchStop: () => call("voice_search_stop"),
   };
 }
 

@@ -357,6 +357,17 @@ export interface QuickUnlockStatus {
 }
 
 /** Kind of build (from the Rust `platform_info` command). */
+/** Native voice search (iPhone, Apple Speech). */
+export interface VoiceAvailability {
+  available: boolean;
+  reason?: string;
+}
+
+/** Streamed while voice search listens. */
+export type VoiceEvent =
+  | { type: "result"; text: string; isFinal: boolean }
+  | { type: "state"; listening: boolean; error?: string; errorCode?: string };
+
 export interface PlatformInfo {
   kind: "desktop" | "mobile";
   os: string;

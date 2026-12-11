@@ -1179,6 +1179,35 @@ fn platform_info() -> PlatformInfo {
     }
 }
 
+/// Whether the 🎤 search button should be shown (iPhone with Apple Speech available).
+#[tauri::command]
+async fn voice_search_available(
+    app: tauri::AppHandle,
+) -> Result<tauri_plugin_voice_search::Availability, String> {
+    use tauri_plugin_voice_search::VoiceSearchExt;
+    app.voice_search().available().map_err(|e| e.to_string())
+}
+
+/// Start dictating into the search box. Partial/final text and listening state are
+/// streamed to `on_event`; nothing is stored or sent anywhere else.
+#[tauri::command]
+async fn voice_search_start(
+    app: tauri::AppHandle,
+    on_event: tauri::ipc::Channel<tauri_plugin_voice_search::VoiceEvent>,
+) -> Result<(), String> {
+    use tauri_plugin_voice_search::VoiceSearchExt;
+    app.voice_search()
+        .start(on_event)
+        .map_err(|e| e.to_string())
+}
+
+/// Stop dictation now (second tap on the mic, or leaving the list).
+#[tauri::command]
+async fn voice_search_stop(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_voice_search::VoiceSearchExt;
+    app.voice_search().stop().map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -1196,6 +1225,8 @@ pub fn run() {
     // Camera QR scanner for the "Scan Setup QR" pairing flow on iPhone.
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    // Native voice search for the search box (iPhone; reports unavailable on desktop).
+    let builder = builder.plugin(tauri_plugin_voice_search::init());
     builder
         .manage(AppState::default())
         .setup(|app| {
@@ -1234,6 +1265,9 @@ pub fn run() {
             copy_secret,
             open_url,
             platform_info,
+            voice_search_available,
+            voice_search_start,
+            voice_search_stop,
             updater::app_version,
             updater::check_for_update,
             updater::install_update,

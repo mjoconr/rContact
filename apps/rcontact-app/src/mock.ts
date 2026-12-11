@@ -476,6 +476,11 @@ export function createMockBackend(): Backend {
       throw "Scanning needs the iPhone app — paste the setup code instead.";
     },
     cancelScan: async () => {},
+    voiceSearchAvailable: async () => ({ available: false, reason: "Voice search needs the iPhone app." }),
+    voiceSearchStart: async () => {
+      throw "Voice search needs the iPhone app.";
+    },
+    voiceSearchStop: async () => {},
     changePassword: async (oldPw, newPw) => {
       if (cur().password !== oldPw) throw "Wrong password";
       cur().password = newPw;
