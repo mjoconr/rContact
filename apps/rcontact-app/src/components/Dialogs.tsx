@@ -40,15 +40,27 @@ function pwProblem(pw: string, pw2: string): string | null {
 }
 
 export function NewVaultDialog(props: { onClose: () => void; onCreated: (v: VaultInfo) => void }) {
+  const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const next = () => {
+    if (!name.trim()) return setErr("Please give the vault a name.");
+    setErr("");
+    setStep(2);
+  };
+  const back = () => {
+    setErr("");
+    setStep(1);
+  };
   const submit = async () => {
+    if (busy) return;
     const p = !name.trim() ? "Please give the vault a name." : pwProblem(pw, pw2);
     if (p) return setErr(p);
     setBusy(true);
+    setErr("");
     try {
       props.onCreated(await backend.createVault(name.trim(), pw));
     } catch (e) {
@@ -59,15 +71,60 @@ export function NewVaultDialog(props: { onClose: () => void; onCreated: (v: Vaul
   };
   return (
     <Modal title="New Vault" onClose={props.onClose}>
-      <Field label="Vault name" value={name} onChange={setName} placeholder="e.g. Family Phone Book" />
-      <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />
-      {err && <p className="error">{err}</p>}
-      <div className="modal-actions">
-        <button onClick={props.onClose}>Cancel</button>
-        <button className="primary" disabled={busy} onClick={submit}>
-          {busy ? "Creating…" : "Create Vault"}
-        </button>
-      </div>
+      {step === 1 ? (
+        // Step 1 shows only the name: with no password field on screen, iOS keeps
+        // the normal keyboard (predictive text) instead of treating it as a username.
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            next();
+          }}
+        >
+          <Field
+            label="Vault name"
+            value={name}
+            onChange={setName}
+            placeholder="e.g. Family Phone Book"
+            autoComplete="off"
+            autoCorrect="on"
+            spellCheck={true}
+            autoFocus
+          />
+          {err && <p className="error">{err}</p>}
+          <div className="modal-actions">
+            <button type="button" onClick={props.onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="primary">
+              Next
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <dl className="pair-summary">
+            <dt>Vault</dt>
+            <dd>
+              <strong>{name.trim()}</strong>
+            </dd>
+          </dl>
+          <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />
+          {err && <p className="error">{err}</p>}
+          <div className="modal-actions">
+            <button type="button" onClick={back} disabled={busy}>
+              Back
+            </button>
+            <button type="submit" className="primary" disabled={busy}>
+              {busy ? "Creating…" : "Create Vault"}
+            </button>
+          </div>
+        </form>
+      )}
     </Modal>
   );
 }

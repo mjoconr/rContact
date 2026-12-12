@@ -38,7 +38,7 @@
     ],
     "iOS": {
       "minimumSystemVersion": "15.0",
-      "bundleVersion": "1"
+      "bundleVersion": "2"
     },
     "createUpdaterArtifacts": true,
     "longDescription": "rContact is a cross-platform replacement for METZ Phones Pro v8.00 and a simple, end-to-end encrypted password keeper."

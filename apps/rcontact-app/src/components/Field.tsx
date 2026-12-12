@@ -15,6 +15,9 @@ export function Field(props: {
   className?: string;
   onFocus?: () => void;
   onBlur?: () => void;
+  autoFocus?: boolean;
+  autoCorrect?: string;
+  spellCheck?: boolean;
 }) {
   const ro = !props.onChange;
   return (
@@ -37,7 +40,9 @@ export function Field(props: {
           type={props.type ?? "text"}
           placeholder={props.placeholder}
           autoComplete={props.autoComplete ?? "off"}
-          spellCheck={false}
+          spellCheck={props.spellCheck ?? false}
+          autoCorrect={props.autoCorrect}
+          autoFocus={props.autoFocus}
           onChange={(e) => props.onChange?.(e.target.value)}
         />
       )}
