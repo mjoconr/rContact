@@ -797,3 +797,17 @@ button.danger-outline:hover:not(:disabled) { background: #fdecea; border-color: 
   .seg.settings-tabs button:nth-child(4) { border-radius: 0 0 0 var(--radius); border-left-width: 1px; }
   .seg.settings-tabs button:last-child { border-radius: 0 0 var(--radius) 0; }
 }
+
+/* ---------- top-bar Settings gear button ---------- */
+.topbar .settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 36px;
+  padding-left: 7px;
+  padding-right: 7px;
+}
+.settings-btn .gear-icon { display: block; width: 20px; height: 20px; }
+.app.mobile .topbar .tb-group:last-child .settings-btn { width: 44px; min-width: 44px; padding: 0; }
+.app.mobile .topbar .settings-btn .gear-icon { width: 22px; height: 22px; }
