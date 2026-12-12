@@ -237,7 +237,7 @@ export function createMockBackend(): Backend {
   const vaults = new Map<string, MockVault>();
   const addVault = (name: string, password: string, contacts: Contact[]) => {
     const path = `/demo/${name.replace(/[^a-z0-9]+/gi, "_")}.vault`;
-    const info: VaultInfo = { path, vault_id: crypto.randomUUID(), name, custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"], contact_count: contacts.length, trash_count: 0, has_sync: false };
+    const info: VaultInfo = { path, vault_id: crypto.randomUUID(), name, custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"], contact_count: contacts.length, trash_count: 0, has_sync: false, sync_rejected: 0, quarantined: [] };
     vaults.set(path, { info, password, contacts: new Map(contacts.map((c) => [c.id, c])), sync: null });
     return info;
   };

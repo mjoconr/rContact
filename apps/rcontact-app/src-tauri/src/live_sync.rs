@@ -47,18 +47,26 @@ pub struct RemoteUpdate {
     /// Records that really changed locally (our own pushes echoed back don't count).
     pub applied: usize,
     pub conflict_copies: usize,
+    /// Server records this sync had to reject (see `SyncReport::rejected`).
+    pub rejected: usize,
     pub seq: i64,
 }
 
 impl RemoteUpdate {
-    /// `Some` only when the sync changed what this device shows.
+    /// `Some` only when the sync changed what this device shows, or had to
+    /// reject records (which the UI must never hide behind a quiet success).
     pub fn from_report(r: &SyncReport) -> Option<Self> {
-        let changed = r.applied > 0 || r.merged > 0 || r.conflicts > 0 || r.conflict_copies > 0;
+        let changed = r.applied > 0
+            || r.merged > 0
+            || r.conflicts > 0
+            || r.conflict_copies > 0
+            || r.rejected > 0;
         changed.then_some(Self {
             pulled: r.pulled,
             pushed: r.pushed,
             applied: r.applied,
             conflict_copies: r.conflict_copies,
+            rejected: r.rejected,
             seq: r.latest_seq,
         })
     }
@@ -278,6 +286,12 @@ mod tests {
             ..SyncReport::default()
         };
         assert!(RemoteUpdate::from_report(&merged).is_some());
+        let rejected = SyncReport {
+            pulled: 1,
+            rejected: 1,
+            ..SyncReport::default()
+        };
+        assert_eq!(RemoteUpdate::from_report(&rejected).unwrap().rejected, 1);
     }
 
     #[test]

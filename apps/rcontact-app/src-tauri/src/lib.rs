@@ -345,6 +345,11 @@ struct VaultInfo {
     /// Contacts in Recently Deleted.
     trash_count: usize,
     has_sync: bool,
+    /// Server records the last completed sync had to reject (0 = clean).
+    sync_rejected: usize,
+    /// Stored records this device could not load (damaged, or a record type
+    /// from a newer rContact). They are kept untouched; the UI warns about them.
+    quarantined: Vec<rcontact_core::vault::QuarantinedRecord>,
 }
 
 #[derive(Serialize)]
@@ -369,6 +374,8 @@ fn info(v: &Vault) -> VaultInfo {
         contact_count: v.contact_count(),
         trash_count: v.trash_count(),
         has_sync: v.sync_config().ok().flatten().is_some(),
+        sync_rejected: v.last_sync_rejected().unwrap_or(0),
+        quarantined: v.quarantined_records().to_vec(),
     }
 }
 

@@ -16,6 +16,7 @@ import { RecentlyDeleted } from "./components/RecentlyDeleted";
 import { MoreMenu } from "./components/MoreMenu";
 import { SearchBox } from "./components/SearchBox";
 import { SyncButton, type SyncButtonState } from "./components/SyncButton";
+import { syncRejectedText, VaultWarnings } from "./components/VaultWarnings";
 import { LockScreen } from "./components/LockScreen";
 import { UpdateDialog, useUpdater, type Updater } from "./components/UpdateDialog";
 import { useDailyLock, useIdleTimer, useIsMobile } from "./hooks";
@@ -181,6 +182,11 @@ function MainWindow(props: {
   /** Short green-tick confirmation after a manual sync. */
   const [syncOk, setSyncOk] = useState(false);
   const syncOkTimer = useRef<number>(0);
+  /** Server records the latest sync had to reject; > 0 keeps a warning banner up. */
+  const [syncRejected, setSyncRejected] = useState(vault.sync_rejected ?? 0);
+  useEffect(() => {
+    setSyncRejected(vault.sync_rejected ?? 0);
+  }, [vault.path, vault.sync_rejected]);
   const [, setNowTick] = useState(0);
   const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | "trash" | null>(null);
   // Which Settings tab opens first; sync entry points land on Sync, as they did when Sync was at the top.
@@ -228,14 +234,20 @@ function MainWindow(props: {
       setList(await backend.listContacts(query, letter === "All" ? null : letter));
       // Keep the contact / Recently Deleted counts right after syncs and restores.
       const fresh = await backend.vaultInfo();
-      if (fresh && (fresh.contact_count !== vault.contact_count || fresh.trash_count !== vault.trash_count)) {
+      if (
+        fresh &&
+        (fresh.contact_count !== vault.contact_count ||
+          fresh.trash_count !== vault.trash_count ||
+          fresh.sync_rejected !== vault.sync_rejected ||
+          JSON.stringify(fresh.quarantined) !== JSON.stringify(vault.quarantined))
+      ) {
         props.setVault(fresh);
       }
     } catch (e) {
       notify(errorText(e));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, letter, notify, vault.contact_count, vault.trash_count]);
+  }, [query, letter, notify, vault.contact_count, vault.trash_count, vault.sync_rejected, vault.quarantined]);
 
   useEffect(() => {
     const t = window.setTimeout(refreshList, 120);
@@ -423,14 +435,16 @@ function MainWindow(props: {
       setSyncOffline(false);
       setSyncError("");
       setSyncState({ busy: false, text: "" });
-      if (!quiet) {
+      setSyncRejected(r.rejected);
+      if (!quiet && r.rejected === 0) {
         setSyncOk(true);
         window.clearTimeout(syncOkTimer.current);
         syncOkTimer.current = window.setTimeout(() => setSyncOk(false), 1500);
       }
-      if (r.conflict_copies > 0) notify(`${r.conflict_copies} contact(s) were changed on two devices — a copy of each was kept.`);
+      if (r.rejected > 0) notify(`Sync finished with a warning: ${syncRejectedText(r.rejected)}`);
+      else if (r.conflict_copies > 0) notify(`${r.conflict_copies} contact(s) were changed on two devices — a copy of each was kept.`);
       else if (!quiet && r.pulled > 0) notify(`Sync: ${r.pulled} change(s) received, ${r.pushed} sent.`);
-      if (r.pulled > 0 || !quiet) {
+      if (r.pulled > 0 || r.rejected > 0 || !quiet) {
         await refreshList();
         if (selectedIdRef.current && !dirtyRef.current) await load(selectedIdRef.current).catch(() => {});
       }
@@ -468,13 +482,14 @@ function MainWindow(props: {
   // quiet sync when another device pushes. When that changed anything here,
   // refresh the list + counts, and the open contact only if it has no unsaved
   // edits (never clobber what the user is typing).
-  const onRemoteUpdated = async (_u: RemoteUpdate) => {
+  const onRemoteUpdated = async (u: RemoteUpdate) => {
     if (!syncing.current) {
       setLastSynced(Date.now());
       setSyncOffline(false);
       setSyncError("");
       setSyncState({ busy: false, text: "" });
     }
+    setSyncRejected(u.rejected ?? 0);
     await refreshList();
     const id = selectedIdRef.current;
     if (id && !dirtyRef.current) await load(id).catch(() => {});
@@ -534,6 +549,7 @@ function MainWindow(props: {
     if (syncState.busy) return "Syncing…";
     if (!vault.has_sync) return "Sync off";
     if (syncOffline) return syncState.text || "Offline — will retry";
+    if (lastSynced && syncRejected > 0) return "Synced with warnings";
     if (lastSynced) {
       const mins = Math.floor((Date.now() - lastSynced) / 60000);
       return mins < 1 ? "Synced just now" : mins < 60 ? `Synced ${mins}m ago` : `Synced ${Math.floor(mins / 60)}h ago`;
@@ -695,6 +711,7 @@ function MainWindow(props: {
   return (
     <div className={`app ${mobile ? "mobile" : "desktop"}`}>
       {topBar}
+      <VaultWarnings syncRejected={syncRejected} quarantined={vault.quarantined ?? []} />
       {mobile ? (
         mobileView === "list" || !draft ? (
           <main className="mobile-main">
@@ -773,6 +790,7 @@ function MainWindow(props: {
           onInviteApplied={async (o) => {
             props.setVault(o.vault);
             if (o.report) {
+              setSyncRejected(o.report.rejected);
               setLastSynced(Date.now());
               setSyncOffline(false);
               setSyncError("");

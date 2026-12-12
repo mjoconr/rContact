@@ -496,14 +496,32 @@ pub fn parse_sync_invite(raw: &str) -> Result<SyncInvite> {
 }
 
 /// Pull → merge → push, retrying on optimistic-concurrency conflicts.
+///
+/// Envelopes that fail authentication / decryption are counted in
+/// [`SyncReport::rejected`] and are **never skipped silently**: the stored
+/// `last_seq` stops just before the first rejected envelope, so every later
+/// sync pulls it again (and reports it again) until the server holds a valid
+/// version of that record. Valid envelopes around it are still applied.
 pub async fn sync_vault(vault: &mut Vault, client: &SyncClient) -> Result<SyncReport> {
+    let report = sync_vault_inner(vault, client).await?;
+    vault.set_last_sync_rejected(report.rejected)?;
+    Ok(report)
+}
+
+async fn sync_vault_inner(vault: &mut Vault, client: &SyncClient) -> Result<SyncReport> {
     let vault_id = vault.vault_id().to_string();
     let mut report = SyncReport::default();
+    // Highest server seq pulled and merged during this run (also the push
+    // base: everything up to it has been looked at).
+    let mut cursor = vault.last_seq()?;
+    // The stored `last_seq` may not move past this: the envelope right after
+    // it was rejected and has to be pulled again next time.
+    let mut hold: Option<i64> = None;
     for attempt in 0..8 {
         report.retries = attempt;
         // 1. pull everything new
         loop {
-            let since = vault.last_seq()?;
+            let since = cursor;
             let page = client.pull(&vault_id, since).await?;
             let envs: Vec<Envelope> = page.envelopes.iter().map(|s| s.envelope.clone()).collect();
             report.pulled += envs.len();
@@ -513,14 +531,19 @@ pub async fn sync_vault(vault: &mut Vault, client: &SyncClient) -> Result<SyncRe
                 conflicts,
                 conflict_copies,
                 rejected,
-                ..
+                first_rejected,
             } = vault.apply_remote(&envs)?;
             report.applied += applied;
             report.merged += merged;
             report.conflicts += conflicts;
             report.conflict_copies += conflict_copies;
             report.rejected += rejected;
-            let new_seq =
+            if hold.is_none() {
+                if let Some(bad) = first_rejected.and_then(|i| page.envelopes.get(i)) {
+                    hold = Some((bad.seq - 1).max(since));
+                }
+            }
+            let next =
                 page.envelopes
                     .last()
                     .map(|e| e.seq)
@@ -530,9 +553,12 @@ pub async fn sync_vault(vault: &mut Vault, client: &SyncClient) -> Result<SyncRe
                     } else {
                         page.latest_seq
                     });
-            vault.set_last_seq(new_seq)?;
-            report.latest_seq = new_seq;
-            if !page.has_more {
+            cursor = next.max(since);
+            let stored = hold.map_or(cursor, |h| h.min(cursor));
+            vault.set_last_seq(stored)?;
+            report.latest_seq = stored;
+            // `cursor == since` with has_more would ask for the same page forever.
+            if !page.has_more || cursor == since {
                 break;
             }
         }
@@ -542,7 +568,7 @@ pub async fn sync_vault(vault: &mut Vault, client: &SyncClient) -> Result<SyncRe
             return Ok(report);
         }
         let req = PushRequest {
-            base_seq: vault.last_seq()?,
+            base_seq: cursor,
             envelopes: pending.clone(),
         };
         match client.push(&vault_id, &req).await? {
@@ -561,12 +587,16 @@ pub async fn sync_vault(vault: &mut Vault, client: &SyncClient) -> Result<SyncRe
 
 /// Join an existing vault on a new device: fetch the key bundle, unlock it with
 /// the master password, create a local vault file and pull everything.
+///
+/// Fails (and removes the half-made local file) when any record from the
+/// server had to be rejected, instead of "succeeding" with records missing.
 pub async fn join_vault(
     path: impl AsRef<Path>,
     vault_id: &str,
     password: &str,
     cfg: &SyncConfig,
 ) -> Result<(Vault, SyncReport)> {
+    let path = path.as_ref();
     let client = SyncClient::from_config(cfg)?;
     let cfg = &SyncConfig {
         server_url: cfg.server_url.trim().trim_end_matches('/').to_string(),
@@ -574,9 +604,23 @@ pub async fn join_vault(
     };
     let bundle = client.fetch_key_bundle(vault_id).await?;
     let mut vault = Vault::create_from_bundle(path, bundle, password)?;
-    vault.set_sync_config(cfg)?;
-    let report = sync_vault(&mut vault, &client).await?;
-    Ok((vault, report))
+    let result = match vault.set_sync_config(cfg) {
+        Ok(()) => sync_vault(&mut vault, &client).await,
+        Err(e) => Err(e),
+    };
+    let failure = match result {
+        Ok(report) if report.rejected == 0 => return Ok((vault, report)),
+        Ok(report) => Error::Sync(format!(
+            "{} record(s) on the sync server could not be verified with this vault's key, so the vault was not added to this device (it would have been incomplete). Check that the server and vault are correct, then try again.",
+            report.rejected
+        )),
+        Err(e) => e,
+    };
+    drop(vault);
+    if Vault::delete_closed_vault_file(path).is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    Err(failure)
 }
 
 #[cfg(test)]

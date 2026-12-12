@@ -650,7 +650,7 @@ export function SettingsDialog(props: {
                   const n = o.vault.contact_count;
                   setInviteMsg(
                     o.report
-                      ? `Connected to ${o.invite.server_url}${who} — pushed ${o.report.pushed > 0 ? n : 0} contact${n === 1 ? "" : "s"}. Vault ID updated.`
+                      ? `Connected to ${o.invite.server_url}${who} — pushed ${o.report.pushed > 0 ? n : 0} contact${n === 1 ? "" : "s"}. Vault ID updated.${o.report.rejected > 0 ? ` Warning: ${o.report.rejected} record(s) from the server could not be verified and were not applied.` : ""}`
                       : `Connected to ${o.invite.server_url}${who}, but the first sync didn't finish: ${o.sync_error ?? "unknown error"} It will retry automatically.`,
                   );
                 }}

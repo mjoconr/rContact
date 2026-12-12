@@ -60,6 +60,30 @@ pub struct ApplyReport {
     pub conflicts: usize,
     pub conflict_copies: usize,
     pub rejected: usize,
+    /// Index (into the applied slice) of the first envelope that was
+    /// rejected, if any. Sync uses it to keep its stored position *before*
+    /// that envelope, so it is pulled again instead of silently skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_rejected: Option<usize>,
+}
+
+/// A stored record this device could not load (see [`Vault::quarantined_records`]).
+///
+/// The record stays untouched in the vault file: it is never shown, edited,
+/// deleted or (when damaged) pushed from this device, and everything else in
+/// the vault keeps working.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuarantinedRecord {
+    pub id: String,
+    /// The record's `kind` when it could be decrypted (e.g. a record type
+    /// added by a newer version of rContact).
+    pub kind_hint: Option<String>,
+    /// Human-readable explanation (never contains decrypted data).
+    pub reason: String,
+    /// `true` when the stored ciphertext failed to decrypt (local damage).
+    /// Such rows are kept out of sync pushes so they can't overwrite the good
+    /// copy on the server.
+    pub unreadable: bool,
 }
 
 struct RecordRow {
@@ -81,6 +105,7 @@ pub struct Vault {
     meta: VaultMeta,
     contacts: HashMap<String, Contact>,
     index: SearchIndex,
+    quarantined: Vec<QuarantinedRecord>,
 }
 
 impl Drop for Vault {
@@ -233,17 +258,20 @@ impl Vault {
             meta: VaultMeta::default(),
             contacts: HashMap::new(),
             index: SearchIndex::new(),
+            quarantined: Vec::new(),
         })
     }
 
     /// Unlock an existing vault. Wrong password → [`Error::WrongPassword`].
     pub fn open(path: impl AsRef<Path>, password: &str) -> Result<Self> {
-        Self::open_inner(path.as_ref(), |bundle| bundle.unlock(password))
+        // The password unwraps the key bundle, which authenticates the key.
+        Self::open_inner(path.as_ref(), |bundle| bundle.unlock(password), false)
     }
 
     fn open_inner(
         path: &Path,
         unlock: impl FnOnce(&KeyBundle) -> Result<SecretKey>,
+        verify_key: bool,
     ) -> Result<Self> {
         if !path.exists() {
             return Err(Error::NotFound(path.display().to_string()));
@@ -282,10 +310,47 @@ impl Vault {
             meta: VaultMeta::default(),
             contacts: HashMap::new(),
             index: SearchIndex::new(),
+            quarantined: Vec::new(),
         };
+        // A raw data key is not checked by the key bundle. Since one unreadable
+        // record no longer stops the vault from opening, prove the key opens at
+        // least one stored record before writing or loading anything.
+        if verify_key && v.key_opens_a_record()? == Some(false) {
+            return Err(Error::Decrypt);
+        }
         v.upgrade_legacy_tombstones()?;
         v.reload()?;
         Ok(v)
+    }
+
+    /// `Some(true)` if the data key authenticates at least one stored record
+    /// (live record or sealed tombstone), `Some(false)` if there are records
+    /// but none of them, `None` for a vault with no records yet.
+    fn key_opens_a_record(&self) -> Result<Option<bool>> {
+        let rows: Vec<(String, bool, Vec<u8>)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT record_id, deleted, ciphertext FROM records WHERE length(ciphertext) > 0",
+            )?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?)))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        let mut any = false;
+        for (id, deleted, ct) in rows {
+            if id == KEYRING_RECORD_ID {
+                continue;
+            }
+            any = true;
+            let ok = if deleted {
+                crypto::verify_tombstone(&self.key, &self.vault_id, &id, &ct)
+            } else {
+                crypto::decrypt(&self.key, &ct, &crypto::record_aad(&self.vault_id, &id)).is_ok()
+            };
+            if ok {
+                return Ok(Some(true));
+            }
+        }
+        Ok(any.then_some(false))
     }
 
     /// Vaults written before tombstones were authenticated stored deletions
@@ -311,9 +376,14 @@ impl Vault {
     }
 
     /// Re-read and decrypt every record into memory.
+    ///
+    /// A record that can't be decrypted or parsed (damaged on disk, or a
+    /// record type from a newer rContact) does not stop the vault from
+    /// opening: it is listed in [`Self::quarantined_records`] and left alone.
     fn reload(&mut self) -> Result<()> {
         self.wipe_contacts();
         self.index = SearchIndex::new();
+        self.quarantined.clear();
         let rows: Vec<(String, Vec<u8>)> = {
             let mut stmt = self
                 .conn
@@ -325,7 +395,14 @@ impl Vault {
             if id == KEYRING_RECORD_ID {
                 continue;
             }
-            match self.decrypt_payload(&id, &ct)? {
+            let payload = match self.load_record(&id, &ct) {
+                Ok(p) => p,
+                Err(q) => {
+                    self.quarantined.push(q);
+                    continue;
+                }
+            };
+            match payload {
                 RecordPayload::Contact(c) => {
                     // Trashed contacts stay in `contacts` (so they can be
                     // restored) but never enter the search index.
@@ -335,7 +412,71 @@ impl Vault {
                     self.contacts.insert(id, c);
                 }
                 RecordPayload::Meta(m) => self.meta = m,
+                RecordPayload::Unknown { kind, .. } => {
+                    let shown: String = kind.chars().filter(|c| !c.is_control()).take(40).collect();
+                    self.quarantined.push(QuarantinedRecord {
+                        id,
+                        reason: format!(
+                            "record type \"{shown}\" is not supported by this version of rContact (it was probably created by a newer version — update rContact on this device)"
+                        ),
+                        kind_hint: Some(shown),
+                        unreadable: false,
+                    });
+                }
             }
+        }
+        Ok(())
+    }
+
+    /// Decrypt and parse one stored record for [`Self::reload`].
+    fn load_record(
+        &self,
+        id: &str,
+        ct: &[u8],
+    ) -> std::result::Result<RecordPayload, QuarantinedRecord> {
+        let Ok(plain) = crypto::decrypt(&self.key, ct, &crypto::record_aad(&self.vault_id, id))
+        else {
+            return Err(QuarantinedRecord {
+                id: id.to_string(),
+                kind_hint: None,
+                reason: "the stored record could not be decrypted (the vault file is damaged at this record)".into(),
+                unreadable: true,
+            });
+        };
+        serde_json::from_slice::<RecordPayload>(&plain).map_err(|_| {
+            // Never put the serde error text in the reason: it can quote
+            // decrypted field values.
+            let kind_hint = serde_json::from_slice::<Value>(&plain)
+                .ok()
+                .and_then(|v| v.get("kind").and_then(Value::as_str).map(str::to_string))
+                .map(|k| k.chars().filter(|c| !c.is_control()).take(40).collect());
+            QuarantinedRecord {
+                id: id.to_string(),
+                kind_hint,
+                reason:
+                    "the record's contents are not in a format this version of rContact can read"
+                        .into(),
+                unreadable: false,
+            }
+        })
+    }
+
+    /// Records that are stored in the vault but could not be loaded on this
+    /// device (damaged, or a record type from a newer rContact). They are kept
+    /// as they are; see [`QuarantinedRecord`].
+    pub fn quarantined_records(&self) -> &[QuarantinedRecord] {
+        &self.quarantined
+    }
+
+    fn is_quarantined(&self, id: &str) -> bool {
+        self.quarantined.iter().any(|q| q.id == id)
+    }
+
+    fn refuse_quarantined(&self, id: &str) -> Result<()> {
+        if self.is_quarantined(id) {
+            return Err(Error::Invalid(
+                "this record can't be read on this device, so it can't be changed here (it has been left untouched)".into(),
+            ));
         }
         Ok(())
     }
@@ -400,15 +541,6 @@ impl Vault {
         )
     }
 
-    fn decrypt_payload(&self, record_id: &str, ct: &[u8]) -> Result<RecordPayload> {
-        let plain = crypto::decrypt(
-            &self.key,
-            ct,
-            &crypto::record_aad(&self.vault_id, record_id),
-        )?;
-        Ok(serde_json::from_slice(&plain)?)
-    }
-
     fn decrypt_value(&self, record_id: &str, ct: &[u8]) -> Result<Value> {
         let plain = crypto::decrypt(
             &self.key,
@@ -466,6 +598,8 @@ impl Vault {
 
     /// Local edit: encrypt & store, mark dirty (keeps the existing sync base).
     fn store_local(&mut self, record_id: &str, payload: &RecordPayload, ts: i64) -> Result<()> {
+        // Never overwrite a record this device couldn't read.
+        self.refuse_quarantined(record_id)?;
         let ct = self.encrypt_payload(record_id, payload)?;
         let base = self.row(record_id)?.and_then(|r| r.base);
         self.write_row(
@@ -663,6 +797,7 @@ impl Vault {
     /// Used by "move to another vault"; the UI's Delete button uses
     /// [`Self::trash_contact`] instead.
     pub fn delete_contact(&mut self, id: &str) -> Result<()> {
+        self.refuse_quarantined(id)?;
         let row = self.row(id)?.ok_or_else(|| Error::NotFound(id.into()))?;
         let ts = now_ms().max(row.updated_at + 1);
         let tombstone = crypto::seal_tombstone(&self.key, &self.vault_id, id)?;
@@ -891,7 +1026,7 @@ impl Vault {
     pub fn open_with_key(path: impl AsRef<Path>, key: &[u8]) -> Result<Self> {
         let path = path.as_ref();
         let key = SecretKey::from_bytes(key)?;
-        Self::open_inner(path, |_| Ok(key)).map_err(|e| match e {
+        Self::open_inner(path, |_| Ok(key), true).map_err(|e| match e {
             Error::Decrypt => Error::WrongPassword,
             other => other,
         })
@@ -1192,6 +1327,20 @@ impl Vault {
         self.set_local("last_seq", seq.to_string().as_bytes())
     }
 
+    /// How many server records the most recent completed sync had to reject
+    /// (failed authentication / decryption). `0` when the last sync was clean.
+    pub fn last_sync_rejected(&self) -> Result<usize> {
+        Ok(self
+            .get_local("sync_rejected")?
+            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0))
+    }
+
+    pub fn set_last_sync_rejected(&mut self, n: usize) -> Result<()> {
+        self.set_local("sync_rejected", n.to_string().as_bytes())
+    }
+
     // ------------------------------------------------------------------ sync plumbing
 
     /// Envelopes for every locally changed record (plus the key bundle once).
@@ -1210,6 +1359,13 @@ impl Vault {
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;
+        // A locally damaged record must not overwrite the good copy on the server.
+        out.retain(|e| {
+            !self
+                .quarantined
+                .iter()
+                .any(|q| q.unreadable && q.id == e.record_id)
+        });
         if self.get_local("keyring_pushed")?.is_none() {
             out.insert(
                 0,
@@ -1249,8 +1405,12 @@ impl Vault {
         let mut rep = ApplyReport::default();
         self.conn.execute_batch("BEGIN")?;
         let res = (|| -> Result<()> {
-            for e in envs {
+            for (i, e) in envs.iter().enumerate() {
+                let before = rep.rejected;
                 self.apply_one(e, &mut rep)?;
+                if rep.rejected > before && rep.first_rejected.is_none() {
+                    rep.first_rejected = Some(i);
+                }
             }
             Ok(())
         })();
@@ -1350,7 +1510,13 @@ impl Vault {
                 rep.conflicts += 1;
             }
             (false, Some(remote_val)) => {
-                let local_val = self.decrypt_value(&e.record_id, &local.ciphertext)?;
+                let Ok(local_val) = self.decrypt_value(&e.record_id, &local.ciphertext) else {
+                    // Our own copy is damaged (quarantined) and can't be merged:
+                    // the authenticated remote version is the only good one left.
+                    take_remote(self)?;
+                    rep.applied += 1;
+                    return Ok(());
+                };
                 let base_val = match &local.base {
                     Some(b) if !b.is_empty() => self.decrypt_value(&e.record_id, b).ok(),
                     _ => None,
@@ -1398,6 +1564,7 @@ impl Vault {
                         let (ts, dev) = match &payload {
                             RecordPayload::Contact(c) => (c.updated_at, c.device_id.clone()),
                             RecordPayload::Meta(m) => (m.updated_at, m.device_id.clone()),
+                            RecordPayload::Unknown { .. } => (e.updated_at, e.device_id.clone()),
                         };
                         if matches!(payload, RecordPayload::Contact(_)) {
                             let ct = self.encrypt_payload(&copy_id, &payload)?;
@@ -1525,5 +1692,124 @@ mod delete_tests {
         std::fs::write(&p, b"hello").unwrap();
         assert!(Vault::delete_closed_vault_file(&p).is_err());
         assert!(p.exists());
+    }
+}
+
+#[cfg(test)]
+mod quarantine_tests {
+    use super::*;
+
+    const PW: &str = "correct horse";
+
+    fn new_vault(dir: &Path) -> (PathBuf, String, String) {
+        let p = dir.join("q.vault");
+        let mut v =
+            Vault::create_with_kdf(&p, "Home", PW, KdfParams::insecure_for_tests()).unwrap();
+        let mut a = Contact::new();
+        a.first_name = "Healthy".into();
+        let a = v.upsert_contact(a).unwrap();
+        let mut b = Contact::new();
+        b.first_name = "Broken".into();
+        let b = v.upsert_contact(b).unwrap();
+        (p, a.id, b.id)
+    }
+
+    fn raw_ct(p: &Path, id: &str) -> Vec<u8> {
+        let c = Connection::open(p).unwrap();
+        c.query_row(
+            "SELECT ciphertext FROM records WHERE record_id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn corrupted_ciphertext_is_quarantined_and_the_vault_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, good, bad) = new_vault(dir.path());
+        let garbage = vec![0xA5u8; 64];
+        Connection::open(&p)
+            .unwrap()
+            .execute(
+                "UPDATE records SET ciphertext = ?1 WHERE record_id = ?2",
+                params![garbage, bad],
+            )
+            .unwrap();
+
+        let mut v = Vault::open(&p, PW).expect("one bad row must not block opening");
+        assert_eq!(v.meta().name, "Home");
+        assert_eq!(v.contact_count(), 1);
+        assert_eq!(v.get_contact(&good).unwrap().first_name, "Healthy");
+        assert!(v.get_contact(&bad).is_none());
+        let q = v.quarantined_records();
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].id, bad);
+        assert!(q[0].unreadable);
+        assert_eq!(q[0].kind_hint, None);
+
+        // Not pushed (it would overwrite the good copy on the server), not
+        // editable or deletable, and left byte-for-byte as it was.
+        assert!(v
+            .pending_envelopes()
+            .unwrap()
+            .iter()
+            .all(|e| e.record_id != bad));
+        let mut overwrite = Contact::new();
+        overwrite.id = bad.clone();
+        assert!(v.upsert_contact(overwrite).is_err());
+        assert!(v.delete_contact(&bad).is_err());
+        // Healthy records stay fully usable.
+        let mut g = v.get_contact(&good).unwrap().clone();
+        g.last_name = "Still works".into();
+        v.upsert_contact(g).unwrap();
+        drop(v);
+        assert_eq!(raw_ct(&p, &bad), garbage);
+        let v = Vault::open(&p, PW).unwrap();
+        assert_eq!(v.get_contact(&good).unwrap().last_name, "Still works");
+        assert_eq!(v.quarantined_records().len(), 1);
+    }
+
+    #[test]
+    fn unknown_record_kind_does_not_block_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, good, other) = new_vault(dir.path());
+        let future_id = "future-record-0001";
+        let stored = {
+            let v = Vault::open(&p, PW).unwrap();
+            let payload = RecordPayload::Unknown {
+                kind: "secure_note".into(),
+                data: serde_json::json!({"title": "from a newer rContact"}),
+            };
+            let ct = v.encrypt_payload(future_id, &payload).unwrap();
+            v.write_row(
+                future_id,
+                now_ms(),
+                "other-device",
+                false,
+                &ct,
+                Some(&ct),
+                false,
+            )
+            .unwrap();
+            ct
+        };
+
+        let mut v = Vault::open(&p, PW).expect("an unknown kind must not block opening");
+        assert_eq!(v.contact_count(), 2);
+        assert!(v.get_contact(&good).is_some());
+        assert!(v.get_contact(&other).is_some());
+        let q = v.quarantined_records();
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].id, future_id);
+        assert_eq!(q[0].kind_hint.as_deref(), Some("secure_note"));
+        assert!(!q[0].unreadable);
+        assert!(q[0].reason.contains("newer version"), "{}", q[0].reason);
+        // Saving other records never touches it.
+        let mut g = v.get_contact(&good).unwrap().clone();
+        g.phone = "123".into();
+        v.upsert_contact(g).unwrap();
+        drop(v);
+        assert_eq!(raw_ct(&p, future_id), stored);
     }
 }

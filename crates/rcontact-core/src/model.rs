@@ -338,15 +338,119 @@ pub struct VaultMeta {
 }
 
 /// What is stored (encrypted) in one vault record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+///
+/// On the wire this is `{"kind": "<kind>", "data": {...}}`. Kinds this
+/// version does not know (added by a newer rContact on another device) are
+/// kept as [`RecordPayload::Unknown`] with their raw JSON, so they neither
+/// block opening the vault nor get lost when they are written back.
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum RecordPayload {
     Contact(Contact),
     Meta(VaultMeta),
+    /// A record kind this version of rContact does not understand.
+    Unknown {
+        kind: String,
+        data: serde_json::Value,
+    },
+}
+
+impl RecordPayload {
+    /// The wire `kind` of this record.
+    pub fn kind(&self) -> &str {
+        match self {
+            Self::Contact(_) => "contact",
+            Self::Meta(_) => "meta",
+            Self::Unknown { kind, .. } => kind,
+        }
+    }
+}
+
+impl Serialize for RecordPayload {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a, T: Serialize> {
+            kind: &'a str,
+            data: &'a T,
+        }
+        match self {
+            Self::Contact(c) => Wire {
+                kind: "contact",
+                data: c,
+            }
+            .serialize(s),
+            Self::Meta(m) => Wire {
+                kind: "meta",
+                data: m,
+            }
+            .serialize(s),
+            Self::Unknown { kind, data } => Wire { kind, data }.serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RecordPayload {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        #[derive(Deserialize)]
+        struct Wire {
+            kind: String,
+            #[serde(default)]
+            data: serde_json::Value,
+        }
+        let w = Wire::deserialize(d)?;
+        Ok(match w.kind.as_str() {
+            "contact" => Self::Contact(serde_json::from_value(w.data).map_err(D::Error::custom)?),
+            "meta" => Self::Meta(serde_json::from_value(w.data).map_err(D::Error::custom)?),
+            _ => Self::Unknown {
+                kind: w.kind,
+                data: w.data,
+            },
+        })
+    }
 }
 
 /// Fixed record id of the vault meta record.
 pub const META_RECORD_ID: &str = "__meta__";
 /// Fixed record id of the (password-wrapped) key bundle pushed to the sync server.
 pub const KEYRING_RECORD_ID: &str = "__keyring__";
+
+#[cfg(test)]
+mod record_payload_tests {
+    use super::*;
+
+    #[test]
+    fn known_kinds_round_trip_in_the_same_wire_format() {
+        let mut c = Contact::new();
+        c.first_name = "Ada".into();
+        let p = RecordPayload::Contact(c.clone());
+        let j = serde_json::to_value(&p).unwrap();
+        assert_eq!(j["kind"], "contact");
+        assert_eq!(j["data"]["first_name"], "Ada");
+        assert_eq!(serde_json::from_value::<RecordPayload>(j).unwrap(), p);
+
+        let m = RecordPayload::Meta(VaultMeta {
+            name: "Home".into(),
+            ..Default::default()
+        });
+        let j = serde_json::to_value(&m).unwrap();
+        assert_eq!(j["kind"], "meta");
+        assert_eq!(serde_json::from_value::<RecordPayload>(j).unwrap(), m);
+    }
+
+    #[test]
+    fn unknown_kinds_are_kept_verbatim() {
+        let raw = serde_json::json!({"kind": "secure_note", "data": {"title": "x", "n": 3}});
+        let p: RecordPayload = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(p.kind(), "secure_note");
+        assert!(matches!(p, RecordPayload::Unknown { .. }));
+        assert_eq!(serde_json::to_value(&p).unwrap(), raw);
+    }
+
+    #[test]
+    fn a_broken_known_kind_is_still_an_error() {
+        let raw = serde_json::json!({"kind": "contact", "data": {"first_name": 5}});
+        assert!(serde_json::from_value::<RecordPayload>(raw).is_err());
+        assert!(serde_json::from_value::<RecordPayload>(serde_json::json!({"data": {}})).is_err());
+    }
+}

@@ -123,6 +123,12 @@ jobs:
         working-directory: apps/rcontact-app
         run: npm ci
 
+      # The Tauri build runs cargo itself; check up front that Cargo.lock is
+      # complete and current so that build can't silently re-resolve it.
+      - name: Check Cargo.lock is up to date
+        shell: bash
+        run: cargo fetch --locked
+
       # createUpdaterArtifacts needs the signing key. If the secret is not
       # configured yet, still ship plain installers instead of failing.
       - name: Disable updater artifacts (no signing key configured)
@@ -273,6 +279,12 @@ jobs:
         if: env.HAS_IOS_CERT == 'true'
         working-directory: apps/rcontact-app
         run: npm ci
+
+      # tauri ios build runs cargo itself; make sure Cargo.lock is complete
+      # and current so it can't silently re-resolve dependencies.
+      - name: Check Cargo.lock is up to date
+        if: env.HAS_IOS_CERT == 'true'
+        run: cargo fetch --locked
 
       # "tauri ios init" generates the Xcode project from project.yml with
       # XcodeGen (and pulls Swift packages / pods for the mobile plugins).
@@ -530,7 +542,7 @@ jobs:
         with:
           key: cli-${{ matrix.target }}
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }} -p rcontact-import
+        run: cargo build --release --locked --target ${{ matrix.target }} -p rcontact-import
       - name: Package
         shell: bash
         run: |

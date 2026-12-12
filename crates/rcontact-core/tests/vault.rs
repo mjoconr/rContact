@@ -156,7 +156,14 @@ fn tampered_record_detected() {
         )
         .unwrap();
     }
-    assert!(matches!(Vault::open(&path, PW), Err(Error::Decrypt)));
+    // Detected: the tampered record is never loaded. It is quarantined (and
+    // reported) instead of blocking the whole vault.
+    let v = Vault::open(&path, PW).unwrap();
+    assert!(v.get_contact(&c.id).is_none());
+    let q = v.quarantined_records();
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].id, c.id);
+    assert!(q[0].unreadable);
 }
 
 #[test]
@@ -177,7 +184,15 @@ fn swapped_records_detected() {
         )
         .unwrap();
     }
-    assert!(Vault::open(&path, PW).is_err());
+    let v = Vault::open(&path, PW).unwrap();
+    assert!(
+        v.get_contact(&b.id).is_none(),
+        "swapped ciphertext must not load"
+    );
+    assert!(v.get_contact(&a.id).is_some());
+    let q = v.quarantined_records();
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].id, b.id);
 }
 
 #[test]

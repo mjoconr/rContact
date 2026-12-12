@@ -167,6 +167,20 @@ export interface VaultInfo {
   /** Contacts in Recently Deleted. */
   trash_count: number;
   has_sync: boolean;
+  /** Server records the last completed sync had to reject (0 = clean). */
+  sync_rejected: number;
+  /** Stored records this device could not load; kept untouched, shown as a warning. */
+  quarantined: QuarantinedRecord[];
+}
+
+/** A stored record this device could not load (damaged, or a record type from a newer rContact). */
+export interface QuarantinedRecord {
+  id: string;
+  kind_hint: string | null;
+  /** Human-readable explanation (never contains decrypted data). */
+  reason: string;
+  /** True when the stored data failed to decrypt (damaged on this device). */
+  unreadable: boolean;
 }
 
 export interface ImportStats {
@@ -229,6 +243,8 @@ export interface SyncReport {
   merged: number;
   conflicts: number;
   conflict_copies: number;
+  /** Server records that failed verification / decryption and were NOT applied.
+   *  Never 0-by-omission: the UI must warn whenever this is above 0. */
   rejected: number;
   retries: number;
   latest_seq: number;
@@ -445,5 +461,7 @@ export interface RemoteUpdate {
   pushed: number;
   applied: number;
   conflict_copies: number;
+  /** Server records this sync had to reject. */
+  rejected: number;
   seq: number;
 }

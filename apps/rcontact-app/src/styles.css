@@ -177,6 +177,10 @@ table.stats td:last-child { text-align: right; font-weight: 600; padding-left: 2
 .banner.warn { background: var(--warn-bg); border: 1px solid var(--warn-border); }
 .banner.info { background: var(--info-bg); border: 1px solid #a9c4f5; }
 .banner p { margin: 4px 0 8px; }
+.vault-warnings { padding: 8px 12px 0; }
+.vault-warnings .banner { margin-bottom: 8px; }
+.vault-warnings details { font-size: 0.9em; }
+.quarantine-list { margin: 6px 0 0; padding-left: 18px; word-break: break-word; }
 .suggestion { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px dashed var(--warn-border); flex-wrap: wrap; }
 
 /* ---------- modal & toast ---------- */

@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use rcontact_core::crypto::KdfParams;
 use rcontact_core::model::{Contact, CredentialEntry};
-use rcontact_core::sync::{join_vault, sync_vault, PushRequest, StoredEnvelope, SyncClient};
+use rcontact_core::sync::{
+    join_vault, sync_vault, Envelope, PushRequest, StoredEnvelope, SyncClient,
+};
 use rcontact_core::vault::SyncConfig;
 use rcontact_core::{Error, Vault};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -274,6 +276,38 @@ async fn start_server(auth: MockAuth) -> MockServer {
     MockServer {
         url: format!("http://{addr}"),
         shared,
+    }
+}
+
+impl MockServer {
+    /// Store an envelope the clients can't authenticate (as a buggy or
+    /// malicious server, or a device on a different key, might), returning
+    /// its seq.
+    fn inject_garbage(&self, vault: &str, record_id: &str) -> i64 {
+        let mut db = self.shared.1.lock().unwrap();
+        db.next_seq += 1;
+        let seq = db.next_seq;
+        let rows = db.vaults.entry(vault.to_string()).or_default();
+        rows.retain(|r| r.envelope.record_id != record_id);
+        rows.push(StoredEnvelope {
+            seq,
+            envelope: Envelope {
+                record_id: record_id.into(),
+                device_id: "rogue-device".into(),
+                updated_at: 1,
+                deleted: false,
+                ciphertext: base64::engine::general_purpose::STANDARD.encode([7u8; 80]),
+            },
+        });
+        seq
+    }
+
+    fn latest_seq(&self, vault: &str) -> i64 {
+        let db = self.shared.1.lock().unwrap();
+        db.vaults
+            .get(vault)
+            .and_then(|rows| rows.iter().map(|r| r.seq).max())
+            .unwrap_or(0)
     }
 }
 
@@ -772,4 +806,116 @@ async fn invite_adoption_pushes_preimported_contacts_and_second_device_joins() {
     sync_vault(&mut b, &bclient).await.unwrap();
     sync_vault(&mut a, &client).await.unwrap();
     assert_eq!(a.get_contact(&ids[0]).unwrap().phone, "changed on B");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_envelope_holds_last_seq_until_it_is_fixed() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start_server(MockAuth::with_global_token(TOKEN)).await;
+    let cfg = SyncConfig {
+        server_url: server.url.clone(),
+        token: TOKEN.into(),
+    };
+    let client = SyncClient::from_config(&cfg).unwrap();
+    let mut a = Vault::create_with_kdf(
+        dir.path().join("a.vault"),
+        "Home",
+        PW,
+        KdfParams::insecure_for_tests(),
+    )
+    .unwrap();
+    a.set_sync_config(&cfg).unwrap();
+    let mut first = Contact::new();
+    first.first_name = "First".into();
+    a.upsert_contact(first).unwrap();
+    sync_vault(&mut a, &client).await.unwrap();
+    let (mut b, rb) = join_vault(dir.path().join("b.vault"), a.vault_id(), PW, &cfg)
+        .await
+        .unwrap();
+    assert_eq!(rb.rejected, 0);
+    assert_eq!(b.last_sync_rejected().unwrap(), 0);
+
+    // A bad envelope lands on the server, followed by a good one.
+    let vid = a.vault_id().to_string();
+    let bad_seq = server.inject_garbage(&vid, "bad-record-1");
+    let mut later = Contact::new();
+    later.first_name = "Later".into();
+    let later = a.upsert_contact(later).unwrap();
+    sync_vault(&mut a, &client).await.unwrap();
+    assert!(server.latest_seq(&vid) > bad_seq);
+
+    let r = sync_vault(&mut b, &client).await.unwrap();
+    assert_eq!(r.rejected, 1, "{r:?}");
+    assert!(
+        b.get_contact(&later.id).is_some(),
+        "valid records after the bad one are still applied"
+    );
+    assert_eq!(
+        b.last_seq().unwrap(),
+        bad_seq - 1,
+        "last_seq must stop before the rejected envelope"
+    );
+    assert_eq!(r.latest_seq, bad_seq - 1);
+    assert_eq!(b.last_sync_rejected().unwrap(), 1);
+
+    // Not skipped on later syncs either: it is pulled and reported again.
+    let r = sync_vault(&mut b, &client).await.unwrap();
+    assert_eq!(r.rejected, 1, "{r:?}");
+    assert_eq!(b.last_seq().unwrap(), bad_seq - 1);
+
+    // B can still push while held back (push base = what it really merged).
+    let mut from_b = Contact::new();
+    from_b.first_name = "From B".into();
+    let from_b = b.upsert_contact(from_b).unwrap();
+    let r = sync_vault(&mut b, &client).await.unwrap();
+    assert_eq!(r.pushed, 1, "{r:?}");
+    assert_eq!(r.rejected, 1, "{r:?}");
+    sync_vault(&mut a, &client).await.unwrap();
+    assert!(a.get_contact(&from_b.id).is_some());
+
+    // Once the server holds a valid version of that record, sync moves on.
+    let mut fixed = Contact::new();
+    fixed.id = "bad-record-1".into();
+    fixed.first_name = "Fixed".into();
+    a.upsert_contact(fixed).unwrap();
+    sync_vault(&mut a, &client).await.unwrap();
+    let r = sync_vault(&mut b, &client).await.unwrap();
+    assert_eq!(r.rejected, 0, "{r:?}");
+    assert_eq!(b.last_seq().unwrap(), server.latest_seq(&vid));
+    assert_eq!(b.last_sync_rejected().unwrap(), 0);
+    assert_eq!(b.get_contact("bad-record-1").unwrap().first_name, "Fixed");
+    assert_eq!(snapshot(&a), snapshot(&b));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn join_fails_when_a_record_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start_server(MockAuth::with_global_token(TOKEN)).await;
+    let cfg = SyncConfig {
+        server_url: server.url.clone(),
+        token: TOKEN.into(),
+    };
+    let client = SyncClient::from_config(&cfg).unwrap();
+    let mut a = Vault::create_with_kdf(
+        dir.path().join("a.vault"),
+        "Home",
+        PW,
+        KdfParams::insecure_for_tests(),
+    )
+    .unwrap();
+    a.set_sync_config(&cfg).unwrap();
+    let mut c = Contact::new();
+    c.first_name = "Someone".into();
+    a.upsert_contact(c).unwrap();
+    sync_vault(&mut a, &client).await.unwrap();
+    server.inject_garbage(a.vault_id(), "bad-record-2");
+
+    let b_path = dir.path().join("b.vault");
+    let err = join_vault(&b_path, a.vault_id(), PW, &cfg)
+        .await
+        .expect_err("join must fail when a record is rejected");
+    let msg = err.to_string();
+    assert!(msg.contains("1 record(s)"), "{msg}");
+    assert!(msg.contains("not added"), "{msg}");
+    assert!(!b_path.exists(), "no half-made vault is left behind");
 }
