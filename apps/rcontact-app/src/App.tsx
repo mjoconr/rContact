@@ -8,6 +8,7 @@ import {
   ImportResultDialog,
   NewVaultDialog,
   SettingsDialog,
+  type SettingsTab,
   MoveDialog,
 } from "./components/Dialogs";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
@@ -159,6 +160,8 @@ function MainWindow(props: {
   const syncOkTimer = useRef<number>(0);
   const [, setNowTick] = useState(0);
   const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | "trash" | null>(null);
+  // Which Settings tab opens first; sync entry points land on Sync, as they did when Sync was at the top.
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const toastTimer = useRef<number>(0);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
 
@@ -384,6 +387,7 @@ function MainWindow(props: {
     if (!quiet) {
       const cfg = await backend.getSyncConfig().catch(() => null);
       if (!cfg) {
+        setSettingsTab("sync");
         setDialog("settings");
         return;
       }
@@ -419,6 +423,7 @@ function MainWindow(props: {
   // Top-bar sync icon: not set up → open Settings → Sync; otherwise sync now.
   const onSync = () => {
     if (!vault.has_sync) {
+      setSettingsTab("sync");
       setDialog("settings");
       return;
     }
@@ -567,7 +572,14 @@ function MainWindow(props: {
       <div className="tb-group">
         <SyncButton state={syncButtonState} title={syncButtonTitle} onClick={onSync} />
         {!mobile && <span className={`sync-status ${syncOffline ? "offline" : ""}`}>{syncText}</span>}
-        <button onClick={() => setDialog("settings")} aria-label="Settings" title="Settings">
+        <button
+          onClick={() => {
+            setSettingsTab(undefined);
+            setDialog("settings");
+          }}
+          aria-label="Settings"
+          title="Settings"
+        >
           ⚙
         </button>
         <button className="lock-btn" onClick={() => confirmDiscard(() => props.onLock())}>
@@ -728,6 +740,7 @@ function MainWindow(props: {
             setDialog(null);
             props.onVaultDeleted();
           }}
+          initialTab={settingsTab}
           onClose={() => setDialog(null)}
           onSaved={() => {
             props.setVault({ ...vault, has_sync: true });

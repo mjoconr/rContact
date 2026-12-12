@@ -750,3 +750,46 @@ button.danger-outline:hover:not(:disabled) { background: #fdecea; border-color: 
 .pw-toggle-row { display: flex; gap: 6px; align-items: stretch; }
 .pw-toggle-row input { flex: 1; min-width: 0; }
 .pw-toggle { flex: none; min-width: 60px; }
+
+/* ---------- Settings: tab-style menu (same structure as rVaultWiki's Settings) ---------- */
+.seg.settings-tabs {
+  display: flex;
+  width: 100%;
+  margin: 0 0 14px;
+}
+.seg.settings-tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 7px 6px;
+  white-space: nowrap;
+  line-height: 1.2;
+  border-right-width: 0;
+}
+.seg.settings-tabs button:last-child { border-right-width: 1px; }
+.seg.settings-tabs button + button { margin-left: 0; }
+.seg.settings-tabs button.active,
+.seg.settings-tabs button.active:hover:not(:disabled) {
+  background: var(--info-bg);
+  border-color: var(--accent);
+  color: #174ea6;
+  font-weight: 600;
+}
+.seg.settings-tabs button.active + button { border-left-color: var(--accent); }
+.seg.settings-tabs button:focus-visible { outline: 3px solid #6ea0ff; outline-offset: -3px; position: relative; z-index: 1; }
+.settings-pane { display: flex; flex-direction: column; gap: 2px; }
+.settings-pane > h3:first-child { margin-top: 0; }
+@media (max-width: 767px) {
+  /* Phones / narrow iPads: wrap onto two rows instead of clipping or scrolling sideways */
+  .seg.settings-tabs { flex-wrap: wrap; row-gap: 0; }
+  .seg.settings-tabs button {
+    flex: 1 1 30%;
+    min-height: 44px;
+    font-size: 14px;
+    padding: 6px 4px;
+    border-right-width: 1px;
+  }
+  .seg.settings-tabs button:nth-child(-n + 3) { border-bottom-width: 0; }
+  .seg.settings-tabs button:nth-child(3) { border-radius: 0 var(--radius) 0 0; }
+  .seg.settings-tabs button:nth-child(4) { border-radius: 0 0 0 var(--radius); border-left-width: 1px; }
+  .seg.settings-tabs button:last-child { border-radius: 0 0 var(--radius) 0; }
+}

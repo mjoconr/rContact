@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { backend, errorText } from "../api";
 import type {
   Contact,
@@ -340,6 +340,8 @@ function InviteCard(props: { onApplied: (o: InviteOutcome) => void }) {
   );
 }
 
+export type SettingsTab = "general" | "sync" | "security" | "backup" | "about";
+
 export function SettingsDialog(props: {
   vault: VaultInfo;
   /** Shared desktop updater: "Check for Updates" opens the centered update dialog. */
@@ -355,12 +357,15 @@ export function SettingsDialog(props: {
   notify: (msg: string) => void;
   /** The open vault was deleted from this device: go back to the lock screen. */
   onVaultDeleted: (name: string) => void;
+  /** Tab shown first (e.g. "sync" when opened from the top-bar sync icon). Defaults to General. */
+  initialTab?: SettingsTab;
 }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [cfg, setCfg] = useState<SyncConfigView | null>(null);
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [msg, setMsg] = useState("");
+  const [msgFrom, setMsgFrom] = useState<"sync" | "security">("sync");
   const [inviteMsg, setInviteMsg] = useState("");
   const [err, setErr] = useState("");
   const [oldPw, setOldPw] = useState("");
@@ -484,6 +489,8 @@ export function SettingsDialog(props: {
       setToken("");
     });
   const saveSync = async () => {
+    setMsgFrom("sync");
+    setMsg("");
     setErr("");
     try {
       await backend.setSyncConfig(url.trim(), token.replace(/\s+/g, ""));
@@ -496,7 +503,12 @@ export function SettingsDialog(props: {
   };
   const changePw = async () => {
     const p = pwProblem(pw, pw2);
-    if (p) return setErr(p);
+    setMsgFrom("security");
+    if (p) {
+      setMsg("");
+      return setErr(p);
+    }
+    setMsg("");
     setErr("");
     try {
       await backend.changePassword(oldPw, pw);
@@ -513,269 +525,338 @@ export function SettingsDialog(props: {
       setErr(errorText(e));
     }
   };
+  const [tab, setTab] = useState<SettingsTab>(props.initialTab ?? "general");
+  const tabs: [SettingsTab, string][] = [
+    ["general", "General"],
+    ["sync", "Sync"],
+    ["security", "Security"],
+    ["backup", mobileApp ? "Backup" : "Backup & Import"],
+    ["about", "About"],
+  ];
+  // Left/Right/Home/End move between tabs, like a standard tab list.
+  const onTabKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const i = tabs.findIndex(([k]) => k === tab);
+    let j = -1;
+    if (e.key === "ArrowRight") j = (i + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") j = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = tabs.length - 1;
+    if (j < 0) return;
+    e.preventDefault();
+    setTab(tabs[j][0]);
+    e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")[j]?.focus();
+  };
   return (
     <Modal title={`Settings — ${props.vault.name}`} onClose={props.onClose} wide>
-      <h3>Sync</h3>
-      <p className="hint">
-        Everything is encrypted on this device before it is sent. The server only ever stores scrambled data.
-      </p>
-      {inviteMsg && <p className="ok">{inviteMsg}</p>}
-      {!props.vault.has_sync && !cfg && (
-        <>
-          <InviteCard
-            onApplied={(o) => {
-              props.onInviteApplied(o);
-              reloadSync();
-              const who = o.invite.label ? ` (${o.invite.label})` : "";
-              const n = o.vault.contact_count;
-              setInviteMsg(
-                o.report
-                  ? `Connected to ${o.invite.server_url}${who} — pushed ${o.report.pushed > 0 ? n : 0} contact${n === 1 ? "" : "s"}. Vault ID updated.`
-                  : `Connected to ${o.invite.server_url}${who}, but the first sync didn't finish: ${o.sync_error ?? "unknown error"} It will retry automatically.`,
-              );
-            }}
-          />
-          <div className="or-divider">Or configure manually</div>
-        </>
-      )}
-      <Field label="Sync server address" value={url} onChange={setUrl} placeholder="https://sync.example.com" />
-      <TokenField
-        label={cfg?.has_token ? "Sync token (leave empty to keep current)" : "Sync token"}
-        value={token}
-        onChange={setToken}
-      />
-      <Field label="Vault ID (needed to add this vault on another device)" value={props.vault.vault_id} />
-      <div className="modal-actions">
-        <button className="primary" onClick={saveSync}>
-          Save Sync Settings
-        </button>
-      </div>
-      <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-        <button onClick={() => setPairing("pair")} disabled={!cfg?.has_token}>
-          📱 Pair iPhone / iPad (QR Code)
-        </button>
-        <button onClick={() => setPairing("connect")}>
-          {mobileApp ? "📷 Scan or Paste Setup Code" : "Paste Setup Code"}
-        </button>
-      </div>
-      {!cfg?.has_token && <p className="hint">Save the sync server address and token first, then you can pair another device.</p>}
-      {pairing === "pair" && <PairDeviceDialog onClose={() => setPairing(null)} notify={props.notify} />}
-      {pairing === "connect" && (
-        <ConnectVaultDialog
-          mode="existing"
-          onClose={() => setPairing(null)}
-          onApplied={() => {
-            setPairing(null);
-            reloadSync().then(() => setMsg("Sync settings updated from the setup code."));
-            props.onSaved();
-          }}
-        />
-      )}
-      <h3>Backup &amp; recovery</h3>
-      <p className="hint">
-        The backup is a copy of the encrypted vault file — it opens with the same master password. Keep it on a USB stick
-        or another computer. The emergency sheet holds everything except the password, which you write by hand.
-      </p>
-      <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-        {!mobileApp && (
-          <button onClick={exportBackup} disabled={backend.isMock}>
-            💾 Export Encrypted Backup
-          </button>
-        )}
-        <button onClick={props.onEmergencySheet}>🖨 Print Emergency Sheet</button>
-      </div>
-      <h3>Vault lock &amp; saved passwords</h3>
-      <p className="hint">
-        The vault unlocks once and stays open until the app quits or a new day starts — or, if you prefer, until you have been away
-        for a while. Saved login passwords are protected separately.
-      </p>
-      <div className="lock-mode" role="radiogroup" aria-label="When the vault locks">
-        <label className="chk">
-          <input
-            type="radio"
-            name="lock-mode"
-            checked={lockMode === "daily"}
-            onChange={() => {
-              setLockMode("daily");
-              void saveLock({ lock_mode: "daily" }, "The vault now locks on a new day or when the app restarts.");
-            }}
-          />{" "}
-          Daily — lock on a new day or when the app restarts
-        </label>
-        <label className="chk">
-          <input
-            type="radio"
-            name="lock-mode"
-            checked={lockMode === "idle"}
-            onChange={() => {
-              setLockMode("idle");
-              void saveLock(
-                { lock_mode: "idle", auto_lock_minutes: clampMinutes(idleMinutes, 10) },
-                "The vault now locks after the idle timeout.",
-              );
-            }}
-          />{" "}
-          After being idle
-        </label>
-      </div>
-      {lockMode === "idle" && (
-        <label className="field">
-          <span className="field-label">Lock after this many idle minutes (1–240)</span>
-          <span className="lock-minutes">
-            <input type="number" min={1} max={240} value={idleMinutes} onChange={(e) => setIdleMinutes(Number(e.target.value))} />
-            <button
-              onClick={() =>
-                void saveLock({ lock_mode: "idle", auto_lock_minutes: clampMinutes(idleMinutes, 10) }, "Idle timeout saved.")
-              }
-            >
-              Save
-            </button>
-          </span>
-        </label>
-      )}
-      <label className="field">
-        <span className="field-label">Saved passwords stay available after the master password for (minutes, 1–240)</span>
-        <span className="lock-minutes">
-          <input type="number" min={1} max={240} value={secretMinutes} onChange={(e) => setSecretMinutes(Number(e.target.value))} />
+      <div className="seg settings-tabs" role="tablist" aria-label="Settings sections" onKeyDown={onTabKey}>
+        {tabs.map(([k, label]) => (
           <button
-            onClick={() => void saveLock({ secret_unlock_minutes: clampMinutes(secretMinutes, 30) }, "Saved-password timeout saved.")}
+            key={k}
+            type="button"
+            role="tab"
+            id={`settings-tab-${k}`}
+            aria-selected={tab === k}
+            aria-controls={`settings-pane-${k}`}
+            tabIndex={tab === k ? 0 : -1}
+            className={tab === k ? "active" : ""}
+            onClick={() => setTab(k)}
           >
-            Save
+            {label}
           </button>
-        </span>
-      </label>
-      {secretAuthHint && <p className="hint">{secretAuthHint}</p>}
-      {lockMsg && <p className="hint">{lockMsg}</p>}
-      {quick?.supported && (
-        <>
-          <h3>
-            {mobileApp
-              ? "Security — Face ID & PIN"
-              : macAuth && quick?.biometric !== "Mac Password"
-                ? "Touch ID & PIN"
-                : "Quick Unlock"}
-          </h3>
+        ))}
+      </div>
+
+      {tab === "general" && (
+        <div className="settings-pane" role="tabpanel" id="settings-pane-general" aria-labelledby="settings-tab-general">
+          <h3>Vault lock &amp; saved passwords</h3>
           <p className="hint">
-            {mobileApp
-              ? `Open this vault without typing the master password. The vault key is kept in this device's Keychain (this device only — never iCloud or backups) and is only released after ${deviceName}. Your master password still works and is needed after a password change.`
-              : macAuth
-                ? `Open this vault without typing the master password. The vault key is kept in the macOS Keychain and is only released after ${deviceName === "Touch ID / Apple Watch" ? "Touch ID or your Apple Watch (double-click its side button)" : deviceName}, or your Mac login password as the fallback. Your master password still works and is needed after a password change.`
-                : "Open this vault on this device without typing the master password. The vault key is kept in your system's keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this computer account could open the vault — only turn this on for a device you alone use."}
+            The vault unlocks once and stays open until the app quits or a new day starts — or, if you prefer, until you have been away
+            for a while. Saved login passwords are protected separately.
           </p>
-          {!(quick.enabled && quick.pin_enabled) && (
-            <Field
-              label="Master password (to turn unlock shortcuts on)"
-              type="password"
-              value={quickPw}
-              onChange={setQuickPw}
-              autoComplete="current-password"
-            />
+          <div className="lock-mode" role="radiogroup" aria-label="When the vault locks">
+            <label className="chk">
+              <input
+                type="radio"
+                name="lock-mode"
+                checked={lockMode === "daily"}
+                onChange={() => {
+                  setLockMode("daily");
+                  void saveLock({ lock_mode: "daily" }, "The vault now locks on a new day or when the app restarts.");
+                }}
+              />{" "}
+              Daily — lock on a new day or when the app restarts
+            </label>
+            <label className="chk">
+              <input
+                type="radio"
+                name="lock-mode"
+                checked={lockMode === "idle"}
+                onChange={() => {
+                  setLockMode("idle");
+                  void saveLock(
+                    { lock_mode: "idle", auto_lock_minutes: clampMinutes(idleMinutes, 10) },
+                    "The vault now locks after the idle timeout.",
+                  );
+                }}
+              />{" "}
+              After being idle
+            </label>
+          </div>
+          {lockMode === "idle" && (
+            <label className="field">
+              <span className="field-label">Lock after this many idle minutes (1–240)</span>
+              <span className="lock-minutes">
+                <input type="number" min={1} max={240} value={idleMinutes} onChange={(e) => setIdleMinutes(Number(e.target.value))} />
+                <button
+                  onClick={() =>
+                    void saveLock({ lock_mode: "idle", auto_lock_minutes: clampMinutes(idleMinutes, 10) }, "Idle timeout saved.")
+                  }
+                >
+                  Save
+                </button>
+              </span>
+            </label>
           )}
-          <div className="security-sub">
-            <strong>{mobileApp || macAuth ? `Unlock with ${deviceName}` : "Quick Unlock"}</strong> — {quick.enabled ? "On" : "Off"}
+          <label className="field">
+            <span className="field-label">Saved passwords stay available after the master password for (minutes, 1–240)</span>
+            <span className="lock-minutes">
+              <input type="number" min={1} max={240} value={secretMinutes} onChange={(e) => setSecretMinutes(Number(e.target.value))} />
+              <button
+                onClick={() => void saveLock({ secret_unlock_minutes: clampMinutes(secretMinutes, 30) }, "Saved-password timeout saved.")}
+              >
+                Save
+              </button>
+            </span>
+          </label>
+          {secretAuthHint && <p className="hint">{secretAuthHint}</p>}
+          {lockMsg && <p className="hint">{lockMsg}</p>}
+        </div>
+      )}
+
+      {tab === "sync" && (
+        <div className="settings-pane" role="tabpanel" id="settings-pane-sync" aria-labelledby="settings-tab-sync">
+          <h3>Sync</h3>
+          <p className="hint">
+            Everything is encrypted on this device before it is sent. The server only ever stores scrambled data.
+          </p>
+          {inviteMsg && <p className="ok">{inviteMsg}</p>}
+          {!props.vault.has_sync && !cfg && (
+            <>
+              <InviteCard
+                onApplied={(o) => {
+                  props.onInviteApplied(o);
+                  reloadSync();
+                  const who = o.invite.label ? ` (${o.invite.label})` : "";
+                  const n = o.vault.contact_count;
+                  setInviteMsg(
+                    o.report
+                      ? `Connected to ${o.invite.server_url}${who} — pushed ${o.report.pushed > 0 ? n : 0} contact${n === 1 ? "" : "s"}. Vault ID updated.`
+                      : `Connected to ${o.invite.server_url}${who}, but the first sync didn't finish: ${o.sync_error ?? "unknown error"} It will retry automatically.`,
+                  );
+                }}
+              />
+              <div className="or-divider">Or configure manually</div>
+            </>
+          )}
+          <Field label="Sync server address" value={url} onChange={setUrl} placeholder="https://sync.example.com" />
+          <TokenField
+            label={cfg?.has_token ? "Sync token (leave empty to keep current)" : "Sync token"}
+            value={token}
+            onChange={setToken}
+          />
+          <Field label="Vault ID (needed to add this vault on another device)" value={props.vault.vault_id} />
+          <div className="modal-actions">
+            <button className="primary" onClick={saveSync}>
+              Save Sync Settings
+            </button>
           </div>
           <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-            {quick.enabled ? (
-              <button onClick={() => setQuickUnlock(false)}>Turn {deviceName} Unlock Off</button>
-            ) : (
-              <button onClick={() => setQuickUnlock(true)} disabled={!quickPw}>
-                Turn {deviceName} Unlock On
+            <button onClick={() => setPairing("pair")} disabled={!cfg?.has_token}>
+              📱 Pair iPhone / iPad (QR Code)
+            </button>
+            <button onClick={() => setPairing("connect")}>
+              {mobileApp ? "📷 Scan or Paste Setup Code" : "Paste Setup Code"}
+            </button>
+          </div>
+          {!cfg?.has_token && <p className="hint">Save the sync server address and token first, then you can pair another device.</p>}
+          {pairing === "pair" && <PairDeviceDialog onClose={() => setPairing(null)} notify={props.notify} />}
+          {pairing === "connect" && (
+            <ConnectVaultDialog
+              mode="existing"
+              onClose={() => setPairing(null)}
+              onApplied={() => {
+                setPairing(null);
+                reloadSync().then(() => {
+              setMsgFrom("sync");
+              setMsg("Sync settings updated from the setup code.");
+            });
+                props.onSaved();
+              }}
+            />
+          )}
+          {msgFrom === "sync" && msg && <p className="ok">{msg}</p>}
+          {msgFrom === "sync" && err && <p className="error">{err}</p>}
+        </div>
+      )}
+
+      {tab === "security" && (
+        <div className="settings-pane" role="tabpanel" id="settings-pane-security" aria-labelledby="settings-tab-security">
+          <h3>Change master password</h3>
+          <Field label="Current password" type="password" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
+          <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />
+          <div className="modal-actions">
+            <button onClick={changePw}>Change Password</button>
+          </div>
+          {msgFrom === "security" && msg && <p className="ok">{msg}</p>}
+          {msgFrom === "security" && err && <p className="error">{err}</p>}
+          {quick?.supported && (
+            <>
+              <h3>
+                {mobileApp
+                  ? "Security — Face ID & PIN"
+                  : macAuth && quick?.biometric !== "Mac Password"
+                    ? "Touch ID & PIN"
+                    : "Quick Unlock"}
+              </h3>
+              <p className="hint">
+                {mobileApp
+                  ? `Open this vault without typing the master password. The vault key is kept in this device's Keychain (this device only — never iCloud or backups) and is only released after ${deviceName}. Your master password still works and is needed after a password change.`
+                  : macAuth
+                    ? `Open this vault without typing the master password. The vault key is kept in the macOS Keychain and is only released after ${deviceName === "Touch ID / Apple Watch" ? "Touch ID or your Apple Watch (double-click its side button)" : deviceName}, or your Mac login password as the fallback. Your master password still works and is needed after a password change.`
+                    : "Open this vault on this device without typing the master password. The vault key is kept in your system's keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this computer account could open the vault — only turn this on for a device you alone use."}
+              </p>
+              {!(quick.enabled && quick.pin_enabled) && (
+                <Field
+                  label="Master password (to turn unlock shortcuts on)"
+                  type="password"
+                  value={quickPw}
+                  onChange={setQuickPw}
+                  autoComplete="current-password"
+                />
+              )}
+              <div className="security-sub">
+                <strong>{mobileApp || macAuth ? `Unlock with ${deviceName}` : "Quick Unlock"}</strong> — {quick.enabled ? "On" : "Off"}
+              </div>
+              <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+                {quick.enabled ? (
+                  <button onClick={() => setQuickUnlock(false)}>Turn {deviceName} Unlock Off</button>
+                ) : (
+                  <button onClick={() => setQuickUnlock(true)} disabled={!quickPw}>
+                    Turn {deviceName} Unlock On
+                  </button>
+                )}
+              </div>
+              <div className="security-sub">
+                <strong>App PIN</strong> — {quick.pin_enabled ? "Set" : "Off"}
+              </div>
+              <p className="hint">
+                An optional 4–12 digit PIN just for rContact. Five wrong PINs turn it off and the master password is needed.
+              </p>
+              {quick.pin_enabled ? (
+                <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+                  <button onClick={() => setAppPin(false)}>Remove App PIN</button>
+                </div>
+              ) : (
+                <>
+                  <label className="field">
+                    <span className="field-label">New PIN</span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete="off"
+                      maxLength={12}
+                      className="pin-input"
+                      value={newPin}
+                      onChange={(e) => setNewPin(e.target.value.replace(/\D+/g, ""))}
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Repeat PIN</span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete="off"
+                      maxLength={12}
+                      className="pin-input"
+                      value={newPin2}
+                      onChange={(e) => setNewPin2(e.target.value.replace(/\D+/g, ""))}
+                    />
+                  </label>
+                  <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+                    <button onClick={() => setAppPin(true)} disabled={!quickPw || newPin.length < 4}>
+                      Set App PIN
+                    </button>
+                  </div>
+                </>
+              )}
+              {quickMsg && <p className="hint">{quickMsg}</p>}
+            </>
+          )}
+          <div className="danger-zone">
+            <h3>Danger Zone</h3>
+            <p className="hint">
+              Remove this vault from this device. You will be asked to confirm three times, including your master password.
+            </p>
+            <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+              <button type="button" className="danger-outline" onClick={() => setDeleteOpen(true)}>
+                Delete Vault from This Device…
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "backup" && (
+        <div className="settings-pane" role="tabpanel" id="settings-pane-backup" aria-labelledby="settings-tab-backup">
+          <h3>Backup &amp; recovery</h3>
+          <p className="hint">
+            The backup is a copy of the encrypted vault file — it opens with the same master password. Keep it on a USB stick
+            or another computer. The emergency sheet holds everything except the password, which you write by hand.
+          </p>
+          <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+            {!mobileApp && (
+              <button onClick={exportBackup} disabled={backend.isMock}>
+                💾 Export Encrypted Backup
               </button>
             )}
+            <button onClick={props.onEmergencySheet}>🖨 Print Emergency Sheet</button>
           </div>
-          <div className="security-sub">
-            <strong>App PIN</strong> — {quick.pin_enabled ? "Set" : "Off"}
-          </div>
-          <p className="hint">
-            An optional 4–12 digit PIN just for rContact. Five wrong PINs turn it off and the master password is needed.
-          </p>
-          {quick.pin_enabled ? (
-            <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-              <button onClick={() => setAppPin(false)}>Remove App PIN</button>
-            </div>
-          ) : (
+          {!mobileApp && (
             <>
-              <label className="field">
-                <span className="field-label">New PIN</span>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  autoComplete="off"
-                  maxLength={12}
-                  className="pin-input"
-                  value={newPin}
-                  onChange={(e) => setNewPin(e.target.value.replace(/\D+/g, ""))}
-                />
-              </label>
-              <label className="field">
-                <span className="field-label">Repeat PIN</span>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  autoComplete="off"
-                  maxLength={12}
-                  className="pin-input"
-                  value={newPin2}
-                  onChange={(e) => setNewPin2(e.target.value.replace(/\D+/g, ""))}
-                />
-              </label>
+              <h3>Import</h3>
+              <p className="hint">
+                Moving over from METZ Phones Pro? Import a <code>.MDB</code> database into a new, separate vault. Your original
+                file is only read, never changed.
+              </p>
               <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-                <button onClick={() => setAppPin(true)} disabled={!quickPw || newPin.length < 4}>
-                  Set App PIN
-                </button>
+                <button onClick={props.onImport}>Import .MDB database…</button>
               </div>
             </>
           )}
-          {quickMsg && <p className="hint">{quickMsg}</p>}
-        </>
+        </div>
       )}
-      {!mobileApp && (
-        <>
-          <h3>Import</h3>
+
+      {tab === "about" && (
+        <div className="settings-pane" role="tabpanel" id="settings-pane-about" aria-labelledby="settings-tab-about">
+          <h3>About &amp; updates</h3>
           <p className="hint">
-            Moving over from METZ Phones Pro? Import a <code>.MDB</code> database into a new, separate vault. Your original
-            file is only read, never changed.
+            rContact {appVersion ? `v${appVersion}` : ""} — updates are downloaded from GitHub Releases and checked against a
+            signature before they are installed.
           </p>
-          <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-            <button onClick={props.onImport}>Import .MDB database…</button>
-          </div>
-        </>
-      )}
-      <h3>About &amp; updates</h3>
-      <p className="hint">
-        rContact {appVersion ? `v${appVersion}` : ""} — updates are downloaded from GitHub Releases and checked against a
-        signature before they are installed.
-      </p>
-      {mobileApp && <p className="hint">Updates for the iPhone and iPad app come through TestFlight / the App Store.</p>}
-      {!mobileApp && (
-        <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-          <button onClick={props.updater.checkNow} disabled={!!updateCheck?.busy || props.updater.installing}>
-            {updateCheck?.busy ? "Checking…" : "Check for Updates"}
-          </button>
+          {mobileApp && <p className="hint">Updates for the iPhone and iPad app come through TestFlight / the App Store.</p>}
+          {!mobileApp && (
+            <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+              <button onClick={props.updater.checkNow} disabled={!!updateCheck?.busy || props.updater.installing}>
+                {updateCheck?.busy ? "Checking…" : "Check for Updates"}
+              </button>
+            </div>
+          )}
+          {!mobileApp && updateCheck && !updateCheck.busy && <p className="hint">{updateCheck.text}</p>}
         </div>
       )}
-      {!mobileApp && updateCheck && !updateCheck.busy && <p className="hint">{updateCheck.text}</p>}
-      <h3>Change master password</h3>
-      <Field label="Current password" type="password" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
-      <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />
-      <div className="modal-actions">
-        <button onClick={changePw}>Change Password</button>
-      </div>
-      {msg && <p className="ok">{msg}</p>}
-      {err && <p className="error">{err}</p>}
-      <div className="danger-zone">
-        <h3>Danger Zone</h3>
-        <p className="hint">
-          Remove this vault from this device. You will be asked to confirm three times, including your master password.
-        </p>
-        <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-          <button type="button" className="danger-outline" onClick={() => setDeleteOpen(true)}>
-            Delete Vault from This Device…
-          </button>
-        </div>
-      </div>
+
       {deleteOpen && (
         <DeleteVaultDialog vault={props.vault} onClose={() => setDeleteOpen(false)} onDeleted={props.onVaultDeleted} />
       )}
