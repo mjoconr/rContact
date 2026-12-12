@@ -5,6 +5,8 @@ name: Release
 #   * desktop installers for macOS (Apple Silicon + Intel), Windows and Linux
 #   * latest.json + signatures for the in-app auto-updater
 #   * standalone rcontact-import binaries + SHA256SUMS.txt
+# It also builds the iPhone/iPad app and uploads it to TestFlight (job
+# ios-testflight; needs the APPLE_IOS_CERTIFICATE* secrets).
 # The self-hosted sync server is released separately from
 # https://github.com/mjoconr/rVaultSync.
 # The release stays a draft while the jobs upload, and the final "publish" job
@@ -21,6 +23,11 @@ on:
         description: "Release tag to create/update (e.g. v0.2.0)"
         required: true
         type: string
+      ios_only:
+        description: "Only build the iOS app and upload it to TestFlight (no release, no desktop builds)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -38,6 +45,7 @@ jobs:
   # below all upload into the same release instead of racing to create it.
   create-release:
     name: Create draft release
+    if: ${{ !inputs.ios_only }}
     runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.release.outputs.id }}
@@ -170,9 +178,196 @@ jobs:
         shell: bash
         run: rm -f "${RUNNER_TEMP}/AuthKey.p8"
 
+  # iOS / iPadOS build -> TestFlight. Independent of the desktop release: it is
+  # not part of the publish chain, so an iOS hiccup never blocks a desktop
+  # release. Needs the repository secrets APPLE_API_KEY, APPLE_API_ISSUER,
+  # APPLE_API_KEY_P8 (App Store Connect API key) and APPLE_IOS_CERTIFICATE +
+  # APPLE_IOS_CERTIFICATE_PASSWORD (base64 .p12 of the "Apple Distribution"
+  # identity). Skipped with a warning while the certificate secret is missing.
+  # Run it alone (no release, no desktop builds) via "Run workflow" with
+  # ios_only ticked.
+  ios-testflight:
+    name: iOS build + TestFlight upload
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      HAS_IOS_CERT: ${{ secrets.APPLE_IOS_CERTIFICATE != '' }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      APPLE_IOS_CERTIFICATE: ${{ secrets.APPLE_IOS_CERTIFICATE }}
+      APPLE_IOS_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_IOS_CERTIFICATE_PASSWORD }}
+      # Apple Developer Team ID (not a secret; it is embedded in every signed app).
+      APPLE_DEVELOPMENT_TEAM: D4M4UVCKA6
+    steps:
+      - name: Check iOS signing secrets
+        run: |
+          if [ "$HAS_IOS_CERT" != "true" ]; then
+            echo "::warning::APPLE_IOS_CERTIFICATE is not set - skipping the iOS TestFlight build."
+          elif [ -z "$APPLE_API_KEY" ] || [ -z "$APPLE_API_ISSUER" ] || [ -z "$APPLE_API_KEY_P8" ]; then
+            echo "::error::APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_P8 must all be set."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        if: env.HAS_IOS_CERT == 'true'
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.HAS_IOS_CERT == 'true'
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        if: env.HAS_IOS_CERT == 'true'
+        with:
+          key: ios
+      - uses: actions/setup-node@v4
+        if: env.HAS_IOS_CERT == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/rcontact-app/package-lock.json
+
+      - name: Install frontend dependencies
+        if: env.HAS_IOS_CERT == 'true'
+        working-directory: apps/rcontact-app
+        run: npm ci
+
+      # "tauri ios init" generates the Xcode project from project.yml with
+      # XcodeGen (and pulls Swift packages / pods for the mobile plugins).
+      - name: Install XcodeGen and CocoaPods
+        if: env.HAS_IOS_CERT == 'true'
+        run: |
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          command -v pod >/dev/null 2>&1 || brew install cocoapods
+          xcodegen --version
+
+      # Put the Apple Distribution identity in a throw-away keychain. Xcode
+      # still creates/refreshes the provisioning profile itself via the API key
+      # (-allowProvisioningUpdates), so no profile has to be stored.
+      - name: Import iOS distribution certificate
+        if: env.HAS_IOS_CERT == 'true'
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/ios-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          P12="$RUNNER_TEMP/ios-distribution.p12"
+          printf '%s' "$APPLE_IOS_CERTIFICATE" | base64 --decode > "$P12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$P12" -k "$KEYCHAIN" -P "$APPLE_IOS_CERTIFICATE_PASSWORD" \
+            -f pkcs12 -A -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$P12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s "$KEYCHAIN"
+          echo "IOS_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          security find-identity -v -p codesigning "$KEYCHAIN" | grep -c "Apple Distribution" \
+            | sed 's/^/Apple Distribution identities imported: /'
+
+      # App Store Connect API key: used by xcodebuild (via Tauri) for automatic
+      # signing and by altool for the upload. Same file in both places.
+      - name: Prepare App Store Connect API key
+        if: env.HAS_IOS_CERT == 'true'
+        run: |
+          set -euo pipefail
+          KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$KEY_DIR"
+          KEY_PATH="$KEY_DIR/AuthKey_$APPLE_API_KEY.p8"
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          echo "APPLE_API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      # TestFlight rejects a build number it has already seen for this version,
+      # and it must be a plain integer: Tauri would turn --build-number into a
+      # 4-part CFBundleVersion that App Store Connect refuses, so bundleVersion
+      # is patched into tauri.conf.json instead. run_number*100 + run_attempt
+      # grows with every run and every re-run of the same run.
+      - name: Set iOS build number
+        if: env.HAS_IOS_CERT == 'true'
+        run: |
+          set -euo pipefail
+          BUILD_NUMBER=$(( ${{ github.run_number }} * 100 + ${{ github.run_attempt }} ))
+          echo "iOS build number: $BUILD_NUMBER"
+          BUILD_NUMBER="$BUILD_NUMBER" node -e '
+            const fs = require("fs");
+            const p = "apps/rcontact-app/src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(p, "utf8"));
+            c.bundle.iOS = Object.assign({}, c.bundle.iOS, { bundleVersion: process.env.BUILD_NUMBER });
+            // Updater artifacts are desktop-only and would need the updater signing key.
+            c.bundle.createUpdaterArtifacts = false;
+            fs.writeFileSync(p, JSON.stringify(c, null, 2));
+          '
+
+      - name: Generate the Xcode project
+        if: env.HAS_IOS_CERT == 'true'
+        working-directory: apps/rcontact-app
+        run: |
+          set -euo pipefail
+          unset FORCE_COLOR
+          npx tauri ios init --ci
+
+      # APPLE_API_KEY + APPLE_API_ISSUER + APPLE_API_KEY_PATH make Tauri pass
+      # -allowProvisioningUpdates and -authenticationKey{ID,IssuerID,Path} to
+      # xcodebuild (archive + exportArchive), so signing needs no manual profile.
+      - name: Build the .ipa
+        if: env.HAS_IOS_CERT == 'true'
+        working-directory: apps/rcontact-app
+        run: |
+          set -euo pipefail
+          unset FORCE_COLOR
+          npx tauri ios build --export-method app-store-connect --ci
+
+      - name: Check the .ipa
+        if: env.HAS_IOS_CERT == 'true'
+        run: |
+          set -euo pipefail
+          IPA="$(find apps/rcontact-app/src-tauri/gen/apple/build -name '*.ipa' -print -quit)"
+          [ -n "$IPA" ] || { echo "::error::no .ipa was produced"; exit 1; }
+          echo "IPA_PATH=$IPA" >> "$GITHUB_ENV"
+          WORK="$(mktemp -d)"
+          unzip -q "$IPA" 'Payload/*.app/Info.plist' -d "$WORK"
+          PLIST="$(echo "$WORK"/Payload/*.app/Info.plist)"
+          for key in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion ITSAppUsesNonExemptEncryption UIDeviceFamily; do
+            printf '%s = ' "$key"; /usr/libexec/PlistBuddy -c "Print :$key" "$PLIST" | tr '\n' ' '; echo
+          done
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$PLIST")" = "false" ] \
+            || { echo "::error::ITSAppUsesNonExemptEncryption is not false in the built app"; exit 1; }
+          rm -rf "$WORK"
+
+      - name: Validate and upload to TestFlight
+        if: env.HAS_IOS_CERT == 'true'
+        run: |
+          set -euo pipefail
+          xcrun altool --validate-app -f "$IPA_PATH" -t ios \
+            --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+          xcrun altool --upload-app -f "$IPA_PATH" -t ios \
+            --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+
+      - name: Keep the .ipa as a workflow artifact
+        if: env.HAS_IOS_CERT == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rContact-ios-ipa
+          path: ${{ env.IPA_PATH }}
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Clean up iOS signing material
+        if: always() && env.HAS_IOS_CERT == 'true'
+        run: |
+          rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8"
+          if [ -n "$IOS_KEYCHAIN" ]; then security delete-keychain "$IOS_KEYCHAIN" || true; fi
+
   # Standalone command-line binaries (no GUI libraries needed).
   cli:
     name: CLI (${{ matrix.target }})
+    if: ${{ !inputs.ios_only }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
