@@ -70,7 +70,7 @@ jobs:
   # "unmaintained" notices (e.g. chrono, zbus/zvariant pulled in by Tauri and
   # keyring) are reported as warnings without failing the build.
   audit:
-    name: cargo audit
+    name: cargo audit + npm audit
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -80,3 +80,14 @@ jobs:
           tool: cargo-audit
       - name: cargo audit
         run: cargo audit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/rcontact-app/package-lock.json
+      # Known vulnerabilities (npm advisory database) in the frontend
+      # package-lock.json. Fails on high or critical advisories. The weekly
+      # scheduled run lives in audit.yml.
+      - name: npm audit
+        working-directory: apps/rcontact-app
+        run: npm audit --audit-level=high
