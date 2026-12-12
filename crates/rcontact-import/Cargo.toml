@@ -20,6 +20,7 @@ csv.workspace = true
 clap.workspace = true
 rpassword.workspace = true
 zeroize.workspace = true
+jetdb = "0.4"
 
 [dev-dependencies]
 tempfile.workspace = true

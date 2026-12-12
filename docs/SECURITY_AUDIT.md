@@ -57,7 +57,7 @@ in `libsqlite3-sys` 0.30; the MSRV is now Rust 1.89.
 - Vault ids are validated before being put into request paths (client).
 - New master passwords need 8+ characters in every Tauri command (was 4 for
   create / import).
-- `.MDB` paths are canonicalised before being passed to `mdb-export`.
+- `.MDB` files are read directly by the built-in pure-Rust `jetdb` reader (no external `mdb-export` process).
 - Removed production `expect()` in the importer CLI and lossy `as` casts for
   timestamps.
 

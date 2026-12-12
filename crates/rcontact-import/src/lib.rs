@@ -4,10 +4,11 @@
 //! `main`, `metatable`, `metavalues`, `contacts`, `status`.
 //!
 //! Two input paths:
-//! * [`read_mdb`] – shells out to `mdb-export` (mdbtools) and parses its CSV in
+//! * [`read_mdb`] – reads the `.MDB` directly with the pure-Rust `jetdb` crate
+//!   (no external program such as mdbtools) and parses each table's CSV in
 //!   memory (nothing is written to disk in plaintext).
 //! * [`read_csv_dir`] – a directory with `main.csv`, `metatable.csv`, … (handy
-//!   for tests and for machines without mdbtools).
+//!   for tests).
 //!
 //! [`convert`] turns the raw tables into [`rcontact_core::Contact`]s and
 //! [`import_into_vault`] writes them into an encrypted vault.
@@ -15,7 +16,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use rcontact_core::{scanner, Address, CallLogEntry, Contact, LabeledValue, Vault, VaultMeta};
 use serde::{Deserialize, Serialize};
@@ -45,10 +45,10 @@ pub const SUB_ADDR_COUNTRY: i64 = 3003;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
-    #[error("mdb-export not found — install mdbtools (macOS: `brew install mdbtools`, Debian/Ubuntu: `apt install mdbtools`) or set RCONTACT_MDB_EXPORT")]
-    MdbToolsMissing,
-    #[error("mdb-export failed for table {table}: {message}")]
-    MdbExport { table: String, message: String },
+    #[error("could not read the Access database: {0}")]
+    MdbOpen(String),
+    #[error("could not read table {table} from the Access database: {message}")]
+    MdbRead { table: String, message: String },
     #[error("missing required table `{0}`")]
     MissingTable(String),
     #[error("not a METZ Phones Pro v8 database (signature {signature:?}, version {version:?}); use --force to import anyway")]
@@ -162,59 +162,46 @@ pub fn read_csv_dir(dir: &Path) -> Result<RawTables, ImportError> {
     Ok(raw)
 }
 
-/// Locate `mdb-export`: `$RCONTACT_MDB_EXPORT`, then `PATH`, then the usual
-/// Homebrew / MacPorts / Linux locations (GUI apps on macOS don't get your shell PATH).
-pub fn find_mdb_export() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("RCONTACT_MDB_EXPORT") {
-        let p = PathBuf::from(p);
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    let exe = if cfg!(windows) {
-        "mdb-export.exe"
-    } else {
-        "mdb-export"
+/// Read one table with `jetdb` and parse its CSV (in memory) into rows.
+///
+/// Dates/timestamps are formatted `%Y-%m-%d %H:%M:%S` and binary (OLE) fields are
+/// stripped, matching the previous `mdb-export -D ... -T ... -b strip` output.
+/// Returns `Ok(None)` when the database has no user table with that name.
+fn read_table(
+    reader: &mut jetdb::PageReader,
+    catalog: &[jetdb::CatalogEntry],
+    table: &str,
+) -> Result<Option<Vec<Row>>, ImportError> {
+    // Only real tables: other objects (e.g. macros) can share a table's name.
+    let Some(entry) = catalog
+        .iter()
+        .find(|e| e.object_type == jetdb::ObjectType::Table && e.name.eq_ignore_ascii_case(table))
+    else {
+        return Ok(None);
     };
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
-    for d in [
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/opt/local/bin",
-        "/usr/bin",
-        "C:\\Program Files\\mdbtools",
-        "C:\\msys64\\mingw64\\bin",
-    ] {
-        dirs.push(PathBuf::from(d));
-    }
-    dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file())
-}
-
-/// Export one table with `mdb-export` straight into memory.
-pub fn export_table(mdb_export: &Path, mdb: &Path, table: &str) -> Result<Vec<Row>, ImportError> {
-    let out = Command::new(mdb_export)
-        .args(["-D", "%Y-%m-%d", "-T", "%Y-%m-%d %H:%M:%S", "-b", "strip"])
-        .arg(mdb)
-        .arg(table)
-        .output()?;
-    if !out.status.success() {
-        // stderr from mdbtools only contains table/file names, never row data.
-        let msg = String::from_utf8_lossy(&out.stderr)
-            .lines()
-            .next()
-            .unwrap_or("")
-            .to_string();
-        return Err(ImportError::MdbExport {
+    let fail = |e: jetdb::FileError| ImportError::MdbRead {
+        table: table.into(),
+        // jetdb errors describe the file structure, never row data.
+        message: e.to_string(),
+    };
+    let def = jetdb::read_table_def(reader, &entry.name, entry.table_page).map_err(fail)?;
+    let mut opts = jetdb::CsvOptions::default();
+    opts.date_format = "%Y-%m-%d %H:%M:%S".into();
+    opts.datetime_format = "%Y-%m-%d %H:%M:%S".into();
+    opts.binary = jetdb::BinaryFormat::Strip;
+    let mut buf = Vec::new();
+    let skipped = jetdb::write_csv(reader, catalog, &def, &opts, &mut buf, None).map_err(fail)?;
+    if skipped > 0 {
+        return Err(ImportError::MdbRead {
             table: table.into(),
-            message: msg,
+            message: format!("{skipped} row(s) could not be read"),
         });
     }
-    parse_csv(out.stdout.as_slice())
+    Ok(Some(parse_csv(buf.as_slice())?))
 }
 
-/// Read all METZ tables from an Access `.MDB` file via mdbtools.
+/// Read all METZ tables from an Access `.MDB` file with the pure-Rust `jetdb`
+/// reader (no external program needed on Windows, macOS or Linux).
 pub fn read_mdb(mdb: &Path) -> Result<RawTables, ImportError> {
     if !mdb.is_file() {
         return Err(ImportError::Io(std::io::Error::new(
@@ -222,16 +209,17 @@ pub fn read_mdb(mdb: &Path) -> Result<RawTables, ImportError> {
             "MDB file not found",
         )));
     }
-    // Absolute, canonical path: a file name starting with '-' can never be
-    // mistaken for an mdb-export option.
-    let mdb = &mdb.canonicalize()?;
-    let tool = find_mdb_export().ok_or(ImportError::MdbToolsMissing)?;
+    let mut reader =
+        jetdb::PageReader::open(mdb).map_err(|e| ImportError::MdbOpen(e.to_string()))?;
+    let catalog =
+        jetdb::read_catalog(&mut reader).map_err(|e| ImportError::MdbOpen(e.to_string()))?;
     let mut raw = RawTables::default();
     for t in TABLES {
-        match export_table(&tool, mdb, t) {
-            Ok(rows) => *raw.table_mut(t) = rows,
-            Err(e) if t == "main" || t == "status" => return Err(e),
-            Err(_) => {} // optional table (e.g. empty / missing contacts)
+        match read_table(&mut reader, &catalog, t) {
+            Ok(Some(rows)) => *raw.table_mut(t) = rows,
+            Ok(None) | Err(_) if t != "main" && t != "status" => {} // optional table
+            Ok(None) => return Err(ImportError::MissingTable(t.into())),
+            Err(e) => return Err(e),
         }
     }
     Ok(raw)
@@ -241,7 +229,9 @@ pub fn read_mdb(mdb: &Path) -> Result<RawTables, ImportError> {
 
 fn s(row: &Row, key: &str) -> String {
     row.get(key)
-        .map(|v| v.trim_end_matches(['\0']).trim().to_string())
+        // Some METZ cells start with (or contain) a NUL character; drop every
+        // NUL and keep the text around it.
+        .map(|v| v.replace('\0', "").trim().to_string())
         .unwrap_or_default()
 }
 

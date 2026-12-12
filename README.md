@@ -137,13 +137,9 @@ rContact can import METZ Phones Pro v8.00 `.MDB` files (the "METZPHO v800"
 format). The importer runs **locally**, reads the database straight into memory
 (no plaintext CSV is written to disk) and never modifies your original file.
 
-**Requirement:** [`mdbtools`](https://github.com/mdbtools/mdbtools) (`mdb-export`) must be installed.
-
-| OS | Install |
-|---|---|
-| macOS | `brew install mdbtools` |
-| Debian / Ubuntu | `sudo apt install mdbtools` |
-| Windows | Install via MSYS2 (`pacman -S mingw-w64-x86_64-mdbtools`), put `mdb-export.exe` on `PATH` or set `RCONTACT_MDB_EXPORT` to its full path. |
+**No extra software needed:** `.MDB` import is built in (pure Rust) and works out of
+the box on Windows, macOS and Linux. You do **not** need to install `mdbtools` or any
+other program.
 
 Close METZ Phones Pro first (a leftover `.ldb` lock file means it is still open).
 

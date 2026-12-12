@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 )]
 #[command(group(ArgGroup::new("source").required(true).args(["mdb", "csv_dir"])))]
 struct Args {
-    /// METZ Phones Pro .MDB file (needs mdbtools' `mdb-export`).
+    /// METZ Phones Pro .MDB file.
     #[arg(long)]
     mdb: Option<PathBuf>,
     /// Directory with main.csv, metatable.csv, metavalues.csv, contacts.csv, status.csv.

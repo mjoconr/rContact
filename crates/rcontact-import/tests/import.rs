@@ -268,7 +268,7 @@ fn inspect_is_structure_only() {
 
 fn run_cli(args: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rcontact-import"));
-    cmd.args(args).env_remove("RCONTACT_MDB_EXPORT");
+    cmd.args(args);
     for (k, v) in envs {
         cmd.env(k, v);
     }
@@ -341,45 +341,21 @@ fn cli_csv_dir_never_prints_secrets() {
     assert!(!again.status.success());
 }
 
-#[cfg(unix)]
+/// Reads a real Jet 4 `.mdb` (from the Apache-2.0 Jackcess test data, via the
+/// jetdb project) with the built-in pure-Rust reader: no `mdb-export` needed.
+/// The sample is not a METZ database, so the import must fail cleanly with
+/// "missing required table", which proves the file itself was read.
 #[test]
-fn cli_mdb_path_via_mdb_export() {
-    use std::os::unix::fs::PermissionsExt;
-    let d = tempfile::tempdir().unwrap();
-    let fixtures = d.path().join("fixtures");
-    std::fs::create_dir(&fixtures).unwrap();
-    write_fixture(&fixtures);
-    std::fs::rename(
-        fixtures.join("MetaTable.csv"),
-        fixtures.join("metatable.csv"),
-    )
-    .unwrap();
-    // Fake mdb-export: emits <table>.csv, checks the flags we pass.
-    let script = d.path().join("mdb-export");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\n[ \"$1\" = \"-D\" ] || exit 3\nfor a; do t=\"$a\"; done\n[ -f \"{dir}/$t.csv\" ] || {{ echo \"no table $t\" >&2; exit 1; }}\ncat \"{dir}/$t.csv\"\n",
-            dir = fixtures.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mdb = d.path().join("Home.MDB");
-    std::fs::write(&mdb, b"Standard Jet DB fake").unwrap();
-    let vault = d.path().join("home.vault");
-
-    let insp = run_cli(
-        &["--mdb", mdb.to_str().unwrap(), "--inspect"],
-        &[("RCONTACT_MDB_EXPORT", script.to_str().unwrap())],
-    );
+fn read_mdb_uses_builtin_reader_without_mdb_export() {
+    let mdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/jet4-sample.mdb");
+    let err = read_mdb(&mdb).unwrap_err();
     assert!(
-        insp.status.success(),
-        "{}",
-        String::from_utf8_lossy(&insp.stderr)
+        matches!(err, ImportError::MissingTable(ref t) if t == "main"),
+        "unexpected error: {err}"
     );
-    assert_no_secrets(&insp);
 
+    let d = tempfile::tempdir().unwrap();
+    let vault = d.path().join("sample.vault");
     let out = run_cli(
         &[
             "--mdb",
@@ -388,24 +364,27 @@ fn cli_mdb_path_via_mdb_export() {
             vault.to_str().unwrap(),
             "--insecure-fast-kdf",
         ],
-        &[
-            ("RCONTACT_MDB_EXPORT", script.to_str().unwrap()),
-            ("RCONTACT_VAULT_PASSWORD", "test password 1"),
-        ],
+        &[("RCONTACT_VAULT_PASSWORD", "test password 1")],
     );
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_no_secrets(&out);
-    let v = Vault::open(&vault, "test password 1").unwrap();
-    assert_eq!(v.meta().name, "Home");
-    assert_eq!(v.contact_count(), 3);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("missing required table `main`"), "{stderr}");
+    assert!(!vault.exists());
 }
 
-/// Runs against the real mdbtools when it is installed, using a missing file
-/// to make sure errors are reported cleanly (no MDB writer exists on Linux).
+#[test]
+fn invalid_mdb_file_is_clean_error() {
+    let d = tempfile::tempdir().unwrap();
+    let mdb = d.path().join("Home.MDB");
+    std::fs::write(&mdb, b"not an access database").unwrap();
+    let err = read_mdb(&mdb).unwrap_err();
+    assert!(
+        matches!(err, ImportError::MdbOpen(_)),
+        "unexpected error: {err}"
+    );
+}
+
+/// A missing file must be reported cleanly.
 #[test]
 fn missing_mdb_file_is_clean_error() {
     let out = run_cli(&["--mdb", "/nonexistent/x.MDB", "--inspect"], &[]);
@@ -484,4 +463,26 @@ fn same_number_different_extension_is_not_a_duplicate() {
         r.stats.duplicates_skipped, 1,
         "Mobile entry equals primary number+ext (formatting ignored)"
     );
+}
+
+#[test]
+fn leading_and_embedded_nul_characters_are_stripped() {
+    let main = "contactid,firstname,lastname,city,note1\n".to_string()
+        + "1,\0Alice,\0Smith\0,\0\0,\0secret note\n"
+        + "2,Bob\0,Jones,Ade\0laide,\0\n";
+    let raw = tables(&main, "");
+    let res = convert(&raw, "nul", false).unwrap();
+    assert_eq!(res.contacts.len(), 2);
+    let a = &res.contacts[0];
+    assert_eq!(a.first_name, "Alice");
+    assert_eq!(a.last_name, "Smith");
+    assert_eq!(a.address.city, "");
+    assert!(a.note1.contains("secret note"), "{:?}", a.note1);
+    let b = &res.contacts[1];
+    assert_eq!(b.first_name, "Bob");
+    assert_eq!(b.address.city, "Adelaide");
+    for c in &res.contacts {
+        let json = serde_json::to_string(c).unwrap();
+        assert!(!json.contains('\0'));
+    }
 }
