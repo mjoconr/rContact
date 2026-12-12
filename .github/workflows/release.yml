@@ -197,6 +197,7 @@ jobs:
       APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
       APPLE_IOS_CERTIFICATE: ${{ secrets.APPLE_IOS_CERTIFICATE }}
       APPLE_IOS_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_IOS_CERTIFICATE_PASSWORD }}
+      APPLE_IOS_PROVISIONING_PROFILE: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE }}
       # Apple Developer Team ID (not a secret; it is embedded in every signed app).
       APPLE_DEVELOPMENT_TEAM: D4M4UVCKA6
     steps:
@@ -206,6 +207,9 @@ jobs:
             echo "::warning::APPLE_IOS_CERTIFICATE is not set - skipping the iOS TestFlight build."
           elif [ -z "$APPLE_API_KEY" ] || [ -z "$APPLE_API_ISSUER" ] || [ -z "$APPLE_API_KEY_P8" ]; then
             echo "::error::APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_P8 must all be set."
+            exit 1
+          elif [ -z "$APPLE_IOS_PROVISIONING_PROFILE" ]; then
+            echo "::error::APPLE_IOS_PROVISIONING_PROFILE (base64 App Store .mobileprovision) must be set."
             exit 1
           fi
 
@@ -312,15 +316,26 @@ jobs:
           unset FORCE_COLOR
           npx tauri ios init --ci
 
-      # APPLE_API_KEY + APPLE_API_ISSUER + APPLE_API_KEY_PATH make Tauri pass
-      # -allowProvisioningUpdates and -authenticationKey{ID,IssuerID,Path} to
-      # xcodebuild (archive + exportArchive), so signing needs no manual profile.
+      # Automatic (cloud) signing failed on export with "Cloud signing permission
+      # error" / "No profiles for 'io.github.mjoconr.rcontact' were found", so
+      # sign manually instead: IOS_CERTIFICATE makes the Tauri CLI switch the
+      # project and ExportOptions to manual signing with the Apple Distribution
+      # identity, and IOS_MOBILE_PROVISION installs the App Store profile and
+      # selects it by UUID. Both are base64, exactly as stored in the secrets.
       - name: Build the .ipa
         if: env.HAS_IOS_CERT == 'true'
         working-directory: apps/rcontact-app
+        env:
+          IOS_CERTIFICATE: ${{ secrets.APPLE_IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE }}
         run: |
           set -euo pipefail
           unset FORCE_COLOR
+          # Xcode 16+ reads profiles from this folder; keep a copy there too.
+          PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$PROFILE_DIR"
+          printf '%s' "$IOS_MOBILE_PROVISION" | base64 --decode > "$PROFILE_DIR/rcontact-appstore.mobileprovision"
           npx tauri ios build --export-method app-store-connect --ci
 
       - name: Check the .ipa
@@ -363,6 +378,7 @@ jobs:
         run: |
           rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8"
           if [ -n "$IOS_KEYCHAIN" ]; then security delete-keychain "$IOS_KEYCHAIN" || true; fi
+          rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/rcontact-appstore.mobileprovision"
 
   # Standalone command-line binaries (no GUI libraries needed).
   cli:
