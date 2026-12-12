@@ -747,9 +747,13 @@ button.danger-outline:hover:not(:disabled) { background: #fdecea; border-color: 
   font-weight: 600;
   line-height: 1.45;
 }
-.pw-toggle-row { display: flex; gap: 6px; align-items: stretch; }
-.pw-toggle-row input { flex: 1; min-width: 0; }
-.pw-toggle { flex: none; min-width: 60px; }
+.pw-toggle-row { display: flex; gap: 6px; align-items: stretch; min-width: 0; }
+.pw-toggle-row input { flex: 1; min-width: 0; width: auto; }
+.pw-toggle { flex: none; min-width: 60px; white-space: nowrap; }
+.app.mobile .pw-toggle { min-height: 44px; min-width: 64px; }
+@media (max-width: 767px) {
+  .pw-toggle { min-height: 44px; min-width: 64px; }
+}
 
 /* ---------- Settings: tab-style menu (same structure as rVaultWiki's Settings) ---------- */
 .seg.settings-tabs {

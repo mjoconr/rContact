@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIsMobile } from "../hooks";
 import type { Address, LabeledValue } from "../types";
 import { emptyAddress } from "../types";
@@ -18,8 +18,33 @@ export function Field(props: {
   autoFocus?: boolean;
   autoCorrect?: string;
   spellCheck?: boolean;
+  /** Password fields only: hide the Show / Hide button (e.g. TokenField, which has its own Paste button). */
+  noReveal?: boolean;
 }) {
   const ro = !props.onChange;
+  const id = useId();
+  if (props.type === "password" && !props.multiline && !props.noReveal) {
+    return (
+      <div className={`field ${props.wide ? "wide" : ""}${props.className ? ` ${props.className}` : ""}`}>
+        <label className="field-label" htmlFor={id}>
+          {props.label}
+        </label>
+        <PasswordInput
+          id={id}
+          value={props.value}
+          readOnly={ro}
+          placeholder={props.placeholder}
+          autoComplete={props.autoComplete ?? "off"}
+          spellCheck={props.spellCheck ?? false}
+          autoCorrect={props.autoCorrect}
+          autoFocus={props.autoFocus}
+          onFocus={props.onFocus}
+          onBlur={props.onBlur}
+          onChange={props.onChange}
+        />
+      </div>
+    );
+  }
   return (
     <label className={`field ${props.wide ? "wide" : ""}${props.className ? ` ${props.className}` : ""}`}>
       <span className="field-label">{props.label}</span>
@@ -50,6 +75,62 @@ export function Field(props: {
   );
 }
 
+/**
+ * Password input with a dedicated Show / Hide button beside it (outside the input, so a long
+ * password never runs under the button and tapping it never selects the text).
+ */
+export function PasswordInput(props: {
+  id?: string;
+  value: string;
+  onChange?: (v: string) => void;
+  readOnly?: boolean;
+  placeholder?: string;
+  autoComplete?: string;
+  spellCheck?: boolean;
+  autoCorrect?: string;
+  autoFocus?: boolean;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  /** Changing this hides the password again (e.g. when switching vaults). */
+  resetKey?: unknown;
+}) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    setShown(false);
+  }, [props.resetKey]);
+  return (
+    <div className="pw-toggle-row">
+      <input
+        id={props.id}
+        value={props.value}
+        readOnly={props.readOnly}
+        type={shown ? "text" : "password"}
+        placeholder={props.placeholder}
+        autoComplete={props.autoComplete ?? "off"}
+        spellCheck={props.spellCheck ?? false}
+        autoCorrect={props.autoCorrect}
+        autoCapitalize={shown ? "off" : undefined}
+        autoFocus={props.autoFocus}
+        onFocus={props.onFocus}
+        onBlur={props.onBlur}
+        onChange={(e) => props.onChange?.(e.target.value)}
+      />
+      <button
+        type="button"
+        className="pw-toggle"
+        // Keep focus (and the caret / selection) in the input when the button is tapped.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setShown((s) => !s)}
+        aria-pressed={shown}
+        aria-label={shown ? "Hide password" : "Show password"}
+        aria-controls={props.id}
+      >
+        {shown ? "Hide" : "Show"}
+      </button>
+    </div>
+  );
+}
+
 /** Sync token input with a compact "Paste" button (clipboard text, whitespace stripped). */
 export function TokenField(props: { label: string; value: string; onChange: (v: string) => void }) {
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
@@ -69,7 +150,7 @@ export function TokenField(props: { label: string; value: string; onChange: (v: 
   return (
     <div className="token-field">
       <div className="token-field-row">
-        <Field label={props.label} type="password" value={props.value} onChange={(v) => { props.onChange(v); setNote(null); }} />
+        <Field label={props.label} type="password" noReveal value={props.value} onChange={(v) => { props.onChange(v); setNote(null); }} />
         <button type="button" className="token-paste" onClick={paste} title="Paste the token from the clipboard">
           Paste
         </button>

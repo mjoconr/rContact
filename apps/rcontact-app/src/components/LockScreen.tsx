@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { backend, errorText } from "../api";
 import type { ImportStats, QuickUnlockStatus, VaultFile, VaultInfo } from "../types";
 import { ImportDialog, JoinDialog, NewVaultDialog } from "./Dialogs";
+import { PasswordInput } from "./Field";
 import { ConnectVaultDialog } from "./Pairing";
 import { useIsMobileApp } from "../hooks";
 
@@ -227,16 +228,19 @@ export function LockScreen(props: {
               </>
             ) : (
               <>
-                <label className="field">
-                  <span className="field-label">Master password</span>
-                  <input
-                    type="password"
+                <div className="field">
+                  <label className="field-label" htmlFor="lock-master-password">
+                    Master password
+                  </label>
+                  <PasswordInput
+                    id="lock-master-password"
                     autoFocus
                     value={pw}
                     autoComplete="current-password"
-                    onChange={(e) => setPw(e.target.value)}
+                    resetKey={path}
+                    onChange={setPw}
                   />
-                </label>
+                </div>
                 {(mobileApp || macAuth) && quick?.supported && !quick.enabled && (
                   <label className="chk secondary-chk remember-quick">
                     <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
