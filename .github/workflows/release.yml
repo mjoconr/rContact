@@ -316,27 +316,67 @@ jobs:
           unset FORCE_COLOR
           npx tauri ios init --ci
 
-      # Automatic (cloud) signing failed on export with "Cloud signing permission
-      # error" / "No profiles for 'io.github.mjoconr.rcontact' were found", so
-      # sign manually instead: IOS_CERTIFICATE makes the Tauri CLI switch the
-      # project and ExportOptions to manual signing with the Apple Distribution
-      # identity, and IOS_MOBILE_PROVISION installs the App Store profile and
-      # selects it by UUID. Both are base64, exactly as stored in the secrets.
+      # Signing: automatic (cloud) signing fails on export in CI with
+      # "Cloud signing permission error" / "No profiles for
+      # 'io.github.mjoconr.rcontact' were found", and the App Store profile
+      # Xcode manages for this app cannot be used with manual export signing
+      # ("is Xcode managed, but signing settings require a manually managed
+      # profile"). So archive without exporting, then sign the archived .app
+      # directly with the imported Apple Distribution identity and that
+      # profile (APPLE_IOS_PROVISIONING_PROFILE) and package the .ipa.
       - name: Build the .ipa
         if: env.HAS_IOS_CERT == 'true'
         working-directory: apps/rcontact-app
         env:
-          IOS_CERTIFICATE: ${{ secrets.APPLE_IOS_CERTIFICATE }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_IOS_CERTIFICATE_PASSWORD }}
           IOS_MOBILE_PROVISION: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE }}
         run: |
           set -euo pipefail
           unset FORCE_COLOR
-          # Xcode 16+ reads profiles from this folder; keep a copy there too.
-          PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-          mkdir -p "$PROFILE_DIR"
-          printf '%s' "$IOS_MOBILE_PROVISION" | base64 --decode > "$PROFILE_DIR/rcontact-appstore.mobileprovision"
-          npx tauri ios build --export-method app-store-connect --ci
+          npx tauri ios build --export-method app-store-connect --ci --archive-only
+
+          ARCHIVE="src-tauri/gen/apple/build/rcontact-app_iOS.xcarchive"
+          APP="$ARCHIVE/Products/Applications/rContact.app"
+          [ -d "$APP" ] || { echo "::error::no archived rContact.app at $APP"; exit 1; }
+
+          WORK="$(mktemp -d)"
+          PROFILE="$WORK/appstore.mobileprovision"
+          printf '%s' "$IOS_MOBILE_PROVISION" | base64 --decode > "$PROFILE"
+          security cms -D -i "$PROFILE" > "$WORK/profile.plist"
+          PROFILE_APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$WORK/profile.plist")"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          [ "$PROFILE_APP_ID" = "$APPLE_DEVELOPMENT_TEAM.$BUNDLE_ID" ] \
+            || { echo "::error::provisioning profile is for $PROFILE_APP_ID, app is $BUNDLE_ID"; exit 1; }
+          cp "$PROFILE" "$APP/embedded.mobileprovision"
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/profile.plist" > "$WORK/entitlements.plist"
+
+          IDENTITY="$(security find-identity -v -p codesigning "$IOS_KEYCHAIN" \
+            | sed -n 's/.*"\(Apple Distribution:[^"]*\)".*/\1/p' | head -n 1)"
+          [ -n "$IDENTITY" ] || { echo "::error::no Apple Distribution identity in the signing keychain"; exit 1; }
+
+          # Sign nested code first (frameworks, dylibs, extensions), then the app.
+          if [ -d "$APP/Frameworks" ]; then
+            find "$APP/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 \
+              | xargs -0 -I{} codesign --force --timestamp=none --keychain "$IOS_KEYCHAIN" --sign "$IDENTITY" "{}"
+          fi
+          if [ -d "$APP/PlugIns" ]; then
+            find "$APP/PlugIns" -depth -name '*.appex' -print0 \
+              | xargs -0 -I{} codesign --force --timestamp=none --keychain "$IOS_KEYCHAIN" --sign "$IDENTITY" "{}"
+          fi
+          codesign --force --timestamp=none --keychain "$IOS_KEYCHAIN" --sign "$IDENTITY" \
+            --entitlements "$WORK/entitlements.plist" --generate-entitlement-der "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dvv "$APP" 2>&1 | grep -E '^(Authority|TeamIdentifier)=' || true
+          codesign -d --entitlements - "$APP" 2>/dev/null | grep -E 'application-identifier|beta-reports-active|get-task-allow' || true
+
+          OUT="src-tauri/gen/apple/build/arm64"
+          mkdir -p "$OUT"
+          rm -rf "$WORK/Payload" "$OUT/rContact.ipa"
+          mkdir -p "$WORK/Payload"
+          cp -R "$APP" "$WORK/Payload/"
+          (cd "$WORK" && zip -qry rContact.ipa Payload)
+          mv "$WORK/rContact.ipa" "$OUT/rContact.ipa"
+          rm -rf "$WORK"
+          ls -la "$OUT/rContact.ipa"
 
       - name: Check the .ipa
         if: env.HAS_IOS_CERT == 'true'
