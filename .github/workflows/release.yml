@@ -316,6 +316,23 @@ jobs:
           unset FORCE_COLOR
           npx tauri ios init --ci
 
+      # "tauri ios init" fills the generated Xcode project (gen/apple is not
+      # committed) with Tauri's default placeholder app icon. Regenerate the
+      # icons from the 1024x1024 rC source instead. --ios-color paints the
+      # transparent area outside the rounded square with the icon's cream
+      # background, matching the iOS icon of the Mac-built app. No -o: with an
+      # output directory Tauri would not update gen/apple.
+      - name: Generate the rC iOS app icon
+        if: env.HAS_IOS_CERT == 'true'
+        working-directory: apps/rcontact-app
+        run: |
+          set -euo pipefail
+          unset FORCE_COLOR
+          ICON=src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+          echo "App icon before (from tauri ios init): $(shasum -a 256 "$ICON" | cut -c1-16) $(stat -f %z "$ICON") bytes"
+          npx tauri icon app-icon.png --ios-color '#FFF7C4'
+          echo "App icon after (regenerated from app-icon.png): $(shasum -a 256 "$ICON" | cut -c1-16) $(stat -f %z "$ICON") bytes"
+          ls -l src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
       # Signing: automatic (cloud) signing fails on export in CI with
       # "Cloud signing permission error" / "No profiles for
       # 'io.github.mjoconr.rcontact' were found", and the App Store profile
@@ -393,6 +410,31 @@ jobs:
           done
           [ "$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$PLIST")" = "false" ] \
             || { echo "::error::ITSAppUsesNonExemptEncryption is not false in the built app"; exit 1; }
+          # The home-screen icon must be the rC icon, not Tauri's placeholder.
+          # App Store icons have no alpha, so the corner pixel is the icon's
+          # background: cream (#FFF7C4) for rC, white for the placeholder.
+          unzip -q "$IPA" 'Payload/*.app/AppIcon60x60@2x.png' -d "$WORK"
+          ICON_PNG="$(echo "$WORK"/Payload/*.app/AppIcon60x60@2x.png)"
+          sips -s format png "$ICON_PNG" --out "$WORK/icon.png" >/dev/null
+          CORNER="$(python3 -c '
+          import struct, sys, zlib
+          data = open(sys.argv[1], "rb").read()
+          pos, idat, channels = 8, b"", 0
+          while pos < len(data):
+              n = struct.unpack(">I", data[pos:pos + 4])[0]
+              kind = data[pos + 4:pos + 8]
+              if kind == b"IHDR":
+                  channels = {0: 1, 2: 3, 4: 2, 6: 4}[data[pos + 17]]
+              elif kind == b"IDAT":
+                  idat += data[pos + 8:pos + 8 + n]
+              pos += 12 + n
+          raw = zlib.decompress(idat)
+          # First pixel of the first scanline (the filter byte does not matter there).
+          print("#" + raw[1:4].hex().upper() if channels >= 3 else "gray")
+          ' "$WORK/icon.png")"
+          echo "Built app icon corner colour: $CORNER"
+          [ "$CORNER" = "#FFF7C4" ] \
+            || { echo "::error::built app icon corner is $CORNER, expected #FFF7C4 (rC icon) - still the Tauri placeholder?"; exit 1; }
           rm -rf "$WORK"
 
       - name: Validate and upload to TestFlight
