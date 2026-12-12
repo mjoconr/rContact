@@ -97,7 +97,7 @@ jobs:
             args: ""
             rust_targets: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
@@ -113,7 +113,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -164,7 +164,7 @@ jobs:
             echo "::warning::APPLE_API_KEY_P8 is not set - macOS build will not be notarized."
           fi
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # macOS signing & notarization (ignored on Linux/Windows).
@@ -222,7 +222,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.HAS_IOS_CERT == 'true'
 
       # The xcode-27 image installs Xcode 27.0, 27.1 (the default) and 27.2,
@@ -268,7 +268,7 @@ jobs:
         if: env.HAS_IOS_CERT == 'true'
         with:
           key: ios-xcode27
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: env.HAS_IOS_CERT == 'true'
         with:
           node-version: 22
@@ -498,7 +498,7 @@ jobs:
 
       - name: Keep the .ipa as a workflow artifact
         if: env.HAS_IOS_CERT == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rContact-ios-ipa
           path: ${{ env.IPA_PATH }}
@@ -534,7 +534,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             label: windows-x86_64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -567,7 +567,7 @@ jobs:
             tar czf "dist-cli/$out.tar.gz" "$out"
           fi
           ls -l dist-cli
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.label }}
           path: dist-cli/*
@@ -580,7 +580,7 @@ jobs:
     needs: [desktop, cli]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: cli-*
           path: dist-cli
