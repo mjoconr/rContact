@@ -12,6 +12,7 @@ import {
   MoveDialog,
 } from "./components/Dialogs";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
+import { findVaultFile } from "./vaultMatch";
 import { RecentlyDeleted } from "./components/RecentlyDeleted";
 import { MoreMenu } from "./components/MoreMenu";
 import { SearchBox } from "./components/SearchBox";
@@ -70,6 +71,11 @@ export default function App() {
   const updater = useUpdater();
   /** Why the vault locked by itself (shown on the lock screen), if it did. */
   const [lockNotice, setLockNotice] = useState("");
+
+  // Remember the open vault so any lock (idle, new day, Lock button) comes back to it.
+  useEffect(() => {
+    if (vault) setPreselect(vault.path);
+  }, [vault?.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     backend
@@ -256,7 +262,7 @@ function MainWindow(props: {
 
   useEffect(() => {
     backend.listVaults().then(setVaultFiles).catch(() => {});
-  }, [vault.path]);
+  }, [vault.path, vault.vault_id, vault.name]);
 
   // Ask before throwing away unsaved edits. If nothing changed, run `action`
   // straight away; otherwise show the in-app "Discard changes?" dialog.
@@ -612,8 +618,13 @@ function MainWindow(props: {
             ? "Sync now"
             : `Sync now (${syncText.charAt(0).toLowerCase()}${syncText.slice(1)})`;
 
+  // The list entry that is the open vault. The select value must equal one of its
+  // option values, or the browser shows the first option whatever is open.
+  const currentFile = findVaultFile(vaultFiles, vault);
+  const selectValue = currentFile?.path ?? vault.path;
+
   const switchVault = (path: string) => {
-    if (path === vault.path) return;
+    if (path === selectValue) return;
     confirmDiscard(() => props.onLock(path));
   };
 
@@ -625,11 +636,11 @@ function MainWindow(props: {
     <header className="topbar">
       <div className="tb-group">
         <span className="app-mark" title="rContact">☎</span>
-        <select className="vault-select" value={vault.path} onChange={(e) => switchVault(e.target.value)} aria-label="Vault">
-          {vaultFiles.length === 0 && <option value={vault.path}>{vault.name}</option>}
+        <select className="vault-select" value={selectValue} onChange={(e) => switchVault(e.target.value)} aria-label="Vault">
+          {!currentFile && <option value={vault.path}>{vault.name}</option>}
           {vaultFiles.map((v) => (
             <option key={v.path} value={v.path}>
-              {v.path === vault.path ? vault.name : v.label}
+              {v === currentFile ? vault.name : v.label}
             </option>
           ))}
         </select>

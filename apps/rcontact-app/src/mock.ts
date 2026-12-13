@@ -265,7 +265,7 @@ export function createMockBackend(): Backend {
   return {
     isMock: true,
     listVaults: async () =>
-      delay([...vaults.values()].map<VaultFile>((v) => ({ path: v.info.path, file_name: v.info.path.split("/").pop()!, label: v.info.name }))),
+      delay([...vaults.values()].map<VaultFile>((v) => ({ path: v.info.path, file_name: v.info.path.split("/").pop()!, label: v.info.name, vault_id: v.info.vault_id }))),
     createVault: async (name, password) => {
       const info = addVault(name, password, []);
       open = info.path;

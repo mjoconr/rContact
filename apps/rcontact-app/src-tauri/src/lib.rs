@@ -333,6 +333,9 @@ struct VaultFile {
     path: String,
     file_name: String,
     label: String,
+    /// The vault's id (read from the file header), so the UI can tell which
+    /// entry is the open vault even if two spellings of its path differ.
+    vault_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -367,7 +370,7 @@ struct ImportOutcome {
 
 fn info(v: &Vault) -> VaultInfo {
     VaultInfo {
-        path: v.path().display().to_string(),
+        path: plain_path_string(v.path()),
         vault_id: v.vault_id().to_string(),
         name: v.meta().name.clone(),
         custom_labels: v.meta().custom_labels.clone(),
@@ -386,6 +389,49 @@ fn purge_expired_trash(v: &mut Vault) {
     let _ = v.purge_expired_trash(rcontact_core::vault::TRASH_RETENTION_DAYS);
 }
 
+/// A path as plain text for the UI, without the Windows verbatim prefix
+/// (\\?\C:\x becomes C:\x, and \\?\UNC\srv\share\x becomes \\srv\share\x).
+/// std::fs::canonicalize returns verbatim paths on Windows, while paths built
+/// from the app data folder are not, so the same vault file would otherwise
+/// have two different spellings and the vault picker could not find the open one.
+fn strip_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+fn plain_path_string(p: &Path) -> String {
+    strip_verbatim_prefix(&p.display().to_string())
+}
+
+/// Comparison key for "is this the same file path?": no verbatim prefix, one
+/// kind of separator, no trailing separator, and (for Windows-style paths,
+/// which are case-insensitive) lower case.
+fn path_key(path: &str) -> String {
+    let mut s = strip_verbatim_prefix(path).replace('\\', "/");
+    while s.len() > 1 && s.ends_with('/') {
+        s.pop();
+    }
+    let b = s.as_bytes();
+    let windows_style =
+        (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || s.starts_with("//");
+    if windows_style {
+        s = s.to_lowercase();
+    }
+    s
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    path_key(&a.display().to_string()) == path_key(&b.display().to_string())
+}
+
+/// The folder holding the vault files. It is canonicalized (without the
+/// Windows verbatim prefix) so every path derived from it (the list of
+/// vaults, new vaults and the path of the open vault) is spelled the same way.
 fn vault_dir(app: &AppHandle) -> CmdResult<PathBuf> {
     let dir = app
         .path()
@@ -393,7 +439,10 @@ fn vault_dir(app: &AppHandle) -> CmdResult<PathBuf> {
         .map_err(|e| e.to_string())?
         .join("vaults");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+    Ok(match dir.canonicalize() {
+        Ok(c) => PathBuf::from(plain_path_string(&c)),
+        Err(_) => dir,
+    })
 }
 
 /// File name for a new vault: safe characters only, never overwrites.
@@ -462,7 +511,8 @@ async fn list_vaults(app: AppHandle) -> CmdResult<Vec<VaultFile>> {
                 .unwrap_or_default()
                 .replace('_', " ");
             VaultFile {
-                path: p.display().to_string(),
+                path: plain_path_string(&p),
+                vault_id: Vault::peek_vault_id(&p).ok(),
                 file_name,
                 label,
             }
@@ -1730,7 +1780,7 @@ async fn apply_sync_invite(
         let vaults = vault_dir(&app)?;
         let current = with_vault!(state, v => Ok::<_, String>(v.path().to_path_buf()))?;
         if let Some(other) = local_vault_with_id(&vaults, &invite.vault_id) {
-            if other != current {
+            if !same_path(&other, &current) {
                 return Err("This invite's vault is already on this device — lock this one and unlock the other from the vault list.".into());
             }
         }
@@ -2513,6 +2563,61 @@ mod security_tests {
             std::os::unix::fs::symlink(root.path(), &link).unwrap();
             assert!(!vault_path_in_dir(&dir, &link.join("b.vault")));
         }
+    }
+
+    #[test]
+    fn verbatim_prefix_is_stripped() {
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\C:\Users\a\v.vault"),
+            r"C:\Users\a\v.vault"
+        );
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\UNC\srv\share\v.vault"),
+            r"\\srv\share\v.vault"
+        );
+        assert_eq!(
+            strip_verbatim_prefix(r"C:\Users\a\v.vault"),
+            r"C:\Users\a\v.vault"
+        );
+        assert_eq!(strip_verbatim_prefix("/home/a/v.vault"), "/home/a/v.vault");
+    }
+
+    #[test]
+    fn windows_spellings_of_one_vault_path_match() {
+        let a = r"\\?\C:\Users\a\AppData\vaults\Home.vault";
+        for b in [
+            r"C:\Users\a\AppData\vaults\Home.vault",
+            r"c:\users\a\appdata\vaults\home.vault",
+            "c:/Users/a/AppData/vaults/Home.vault",
+            r"C:\Users\a\AppData\vaults\Home.vault\",
+        ] {
+            assert_eq!(path_key(a), path_key(b), "{b}");
+        }
+        assert!(same_path(
+            Path::new(a),
+            Path::new(r"C:\Users\a\AppData\vaults\Home.vault")
+        ));
+        assert_ne!(
+            path_key(r"C:\Users\a\vaults\Home.vault"),
+            path_key(r"C:\Users\a\vaults\Work.vault")
+        );
+        assert_eq!(
+            path_key(r"\\?\UNC\srv\share\v.vault"),
+            path_key(r"\\SRV\Share\v.vault")
+        );
+    }
+
+    #[test]
+    fn unix_paths_stay_case_sensitive() {
+        assert_ne!(
+            path_key("/home/a/Home.vault"),
+            path_key("/home/a/home.vault")
+        );
+        assert_eq!(
+            path_key("/home/a/Home.vault/"),
+            path_key("/home/a/Home.vault")
+        );
+        assert_eq!(path_key("/"), "/");
     }
 
     #[test]

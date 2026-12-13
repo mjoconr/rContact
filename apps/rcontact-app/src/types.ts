@@ -161,6 +161,8 @@ export interface VaultFile {
   path: string;
   file_name: string;
   label: string;
+  /** Id of the vault in this file (null if it could not be read). */
+  vault_id?: string | null;
 }
 
 export interface VaultInfo {

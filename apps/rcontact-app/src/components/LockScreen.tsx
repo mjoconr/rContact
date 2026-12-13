@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { findVaultFileByPath } from "../vaultMatch";
 import { backend, errorText } from "../api";
 import type { ImportStats, QuickUnlockStatus, VaultFile, VaultInfo } from "../types";
 import { ImportDialog, JoinDialog, NewVaultDialog } from "./Dialogs";
@@ -122,7 +123,8 @@ export function LockScreen(props: {
       .listVaults()
       .then((vs) => {
         setVaults(vs);
-        setPath(props.preselect && vs.some((v) => v.path === props.preselect) ? props.preselect : (vs[0]?.path ?? ""));
+        const wanted = props.preselect ? findVaultFileByPath(vs, props.preselect) : undefined;
+        setPath(wanted?.path ?? vs[0]?.path ?? "");
       })
       .catch((e) => setErr(errorText(e)));
   }, [props.preselect]);
