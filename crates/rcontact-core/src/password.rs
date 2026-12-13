@@ -6,7 +6,9 @@
 //!   random characters with per-class toggles, or an easy-to-type passphrase
 //!   built from a small embedded English word list.
 
-use rand::{rngs::OsRng, seq::SliceRandom, Rng};
+use rand::{seq::SliceRandom, RngExt};
+
+use crate::crypto::sys_rng;
 use serde::{Deserialize, Serialize};
 
 const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -131,11 +133,14 @@ fn random_password(opts: &PasswordOptions) -> String {
     let length = opts.length.clamp(8, 64);
     let sets = character_classes(opts);
     let all: Vec<char> = sets.iter().flatten().copied().collect();
-    let mut rng = OsRng;
+    let mut rng = sys_rng();
     // One from every enabled class first, then fill, then shuffle.
-    let mut out: Vec<char> = sets.iter().map(|s| s[rng.gen_range(0..s.len())]).collect();
+    let mut out: Vec<char> = sets
+        .iter()
+        .map(|s| s[rng.random_range(0..s.len())])
+        .collect();
     while out.len() < length {
-        out.push(all[rng.gen_range(0..all.len())]);
+        out.push(all[rng.random_range(0..all.len())]);
     }
     out.shuffle(&mut rng);
     out.into_iter().collect()
@@ -143,10 +148,10 @@ fn random_password(opts: &PasswordOptions) -> String {
 
 fn passphrase(opts: &PasswordOptions) -> String {
     let count = opts.word_count.clamp(3, 8);
-    let mut rng = OsRng;
+    let mut rng = sys_rng();
     let mut words: Vec<String> = (0..count)
         .map(|_| {
-            let w = WORDS[rng.gen_range(0..WORDS.len())];
+            let w = WORDS[rng.random_range(0..WORDS.len())];
             if opts.capitalize {
                 let mut c = w.chars();
                 c.next()
@@ -158,8 +163,8 @@ fn passphrase(opts: &PasswordOptions) -> String {
         })
         .collect();
     if opts.include_number {
-        let i = rng.gen_range(0..words.len());
-        words[i].push(char::from(b'0' + rng.gen_range(2..10u8)));
+        let i = rng.random_range(0..words.len());
+        words[i].push(char::from(b'0' + rng.random_range(2..10u8)));
     }
     let sep: String = opts.separator.chars().take(3).collect();
     words.join(&sep)

@@ -4,7 +4,7 @@
 //! as printed by most sites) or a full `otpauth://totp/...` URI as encoded in
 //! setup QR codes. Pure Rust: `hmac` + `sha1`/`sha2`, hand-written Base32.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 
 use crate::{Error, Result};
@@ -178,7 +178,7 @@ fn hmac_digest(alg: Algorithm, key: &[u8], msg: &[u8]) -> Vec<u8> {
     macro_rules! run {
         ($h:ty) => {{
             let mut m =
-                <Hmac<$h> as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+                <Hmac<$h> as KeyInit>::new_from_slice(key).expect("HMAC accepts any key length");
             m.update(msg);
             m.finalize().into_bytes().to_vec()
         }};
