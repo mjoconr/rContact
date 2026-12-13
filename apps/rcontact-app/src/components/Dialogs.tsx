@@ -375,7 +375,12 @@ export function SettingsDialog(props: {
   const [appVersion, setAppVersion] = useState("");
   const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
   const [quickPw, setQuickPw] = useState("");
-  const [quickMsg, setQuickMsg] = useState("");
+  const [quickMsg, setQuickMsgRaw] = useState<{ text: string; bad: boolean } | null>(null);
+  const [pinMsg, setPinMsgRaw] = useState<{ text: string; bad: boolean } | null>(null);
+  const setQuickMsg = (text: string, bad = false) => setQuickMsgRaw(text ? { text, bad } : null);
+  const setPinMsg = (text: string, bad = false) => setPinMsgRaw(text ? { text, bad } : null);
+  // The master password is re-checked (and typed again) for each shortcut, so the PIN has its own box.
+  const [pinPw, setPinPw] = useState("");
   const [newPin, setNewPin] = useState("");
   const [newPin2, setNewPin2] = useState("");
   const [pairing, setPairing] = useState<"pair" | "connect" | null>(null);
@@ -432,34 +437,46 @@ export function SettingsDialog(props: {
         ? "device passcode"
         : `${quick.biometric} / Passcode`
     : "Quick Unlock";
+  // "Quick Unlock" already says "unlock" — don't write "Quick Unlock Unlock" / "Quick Unlock unlock".
+  const endsInUnlock = /unlock$/i.test(deviceName);
+  const unlockTitle = endsInUnlock ? deviceName : deviceName + " Unlock";
+  const unlockSentence = endsInUnlock ? deviceName : deviceName + " unlock";
+  const askMaster = (inputId: string, setMsg: (t: string, bad?: boolean) => void, why: string) => {
+    setMsg("Enter your master password first — " + why, true);
+    const el = document.getElementById(inputId);
+    el?.scrollIntoView({ block: "center" });
+    el?.focus();
+  };
   const setQuickUnlock = async (enabled: boolean) => {
     setQuickMsg("");
+    if (enabled && !quickPw) return askMaster("quick-unlock-master-pw", setQuickMsg, "it confirms it's you before the vault key is stored on this device.");
     try {
       await backend.setQuickUnlock(enabled, enabled ? quickPw : null);
       setQuickPw("");
       await reloadQuick();
       setQuickMsg(
-        enabled ? `${deviceName} unlock is on for this vault on this device.` : `${deviceName} unlock is off — the stored key was deleted.`,
+        enabled ? unlockSentence + " is on for this vault on this device." : unlockSentence + " is off — the stored key was deleted.",
       );
     } catch (e) {
-      setQuickMsg(errorText(e));
+      setQuickMsg(errorText(e), true);
     }
   };
   const setAppPin = async (on: boolean) => {
-    setQuickMsg("");
+    setPinMsg("");
     if (on) {
-      if (!/^\d{4,12}$/.test(newPin)) return setQuickMsg("The PIN must be 4–12 digits (6 or more is recommended).");
-      if (newPin !== newPin2) return setQuickMsg("The two PINs don't match.");
+      if (!/^\d{4,12}$/.test(newPin)) return setPinMsg("The PIN must be 4–12 digits (6 or more is recommended).", true);
+      if (newPin !== newPin2) return setPinMsg("The two PINs don't match.", true);
+      if (!pinPw) return askMaster("app-pin-master-pw", setPinMsg, "it confirms it's you before the PIN is set.");
     }
     try {
-      await backend.setUnlockPin(on ? quickPw : null, on ? newPin : null);
-      setQuickPw("");
+      await backend.setUnlockPin(on ? pinPw : null, on ? newPin : null);
+      setPinPw("");
       setNewPin("");
       setNewPin2("");
       await reloadQuick();
-      setQuickMsg(on ? "App PIN is set for this vault on this device." : "App PIN removed.");
+      setPinMsg(on ? "App PIN is set for this vault on this device." : "App PIN removed.");
     } catch (e) {
-      setQuickMsg(errorText(e));
+      setPinMsg(errorText(e), true);
     }
   };
   const exportBackup = async () => {
@@ -725,27 +742,27 @@ export function SettingsDialog(props: {
                     ? `Open this vault without typing the master password. The vault key is kept in the macOS Keychain and is only released after ${deviceName === "Touch ID / Apple Watch" ? "Touch ID or your Apple Watch (double-click its side button)" : deviceName}, or your Mac login password as the fallback. Your master password still works and is needed after a password change.`
                     : "Open this vault on this device without typing the master password. The vault key is kept in your system's keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). Anyone who can log in to this computer account could open the vault — only turn this on for a device you alone use."}
               </p>
-              {!(quick.enabled && quick.pin_enabled) && (
+              <div className="security-sub">
+                <strong>{mobileApp || macAuth ? "Unlock with " + deviceName : "Quick Unlock"}</strong> — {quick.enabled ? "On" : "Off"}
+              </div>
+              {!quick.enabled && (
                 <Field
-                  label="Master password (to turn unlock shortcuts on)"
+                  id="quick-unlock-master-pw"
+                  label="Master password (to turn this on)"
                   type="password"
                   value={quickPw}
                   onChange={setQuickPw}
                   autoComplete="current-password"
                 />
               )}
-              <div className="security-sub">
-                <strong>{mobileApp || macAuth ? `Unlock with ${deviceName}` : "Quick Unlock"}</strong> — {quick.enabled ? "On" : "Off"}
-              </div>
               <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
                 {quick.enabled ? (
-                  <button onClick={() => setQuickUnlock(false)}>Turn {deviceName} Unlock Off</button>
+                  <button onClick={() => setQuickUnlock(false)}>Turn {unlockTitle} Off</button>
                 ) : (
-                  <button onClick={() => setQuickUnlock(true)} disabled={!quickPw}>
-                    Turn {deviceName} Unlock On
-                  </button>
+                  <button onClick={() => setQuickUnlock(true)}>Turn {unlockTitle} On</button>
                 )}
               </div>
+              {quickMsg && <p className={quickMsg.bad ? "error" : "hint"}>{quickMsg.text}</p>}
               <div className="security-sub">
                 <strong>App PIN</strong> — {quick.pin_enabled ? "Set" : "Off"}
               </div>
@@ -758,6 +775,14 @@ export function SettingsDialog(props: {
                 </div>
               ) : (
                 <>
+                  <Field
+                    id="app-pin-master-pw"
+                    label="Master password (to set the PIN)"
+                    type="password"
+                    value={pinPw}
+                    onChange={setPinPw}
+                    autoComplete="current-password"
+                  />
                   <label className="field">
                     <span className="field-label">New PIN</span>
                     <input
@@ -785,13 +810,13 @@ export function SettingsDialog(props: {
                     />
                   </label>
                   <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-                    <button onClick={() => setAppPin(true)} disabled={!quickPw || newPin.length < 4}>
+                    <button onClick={() => setAppPin(true)}>
                       Set App PIN
                     </button>
                   </div>
                 </>
               )}
-              {quickMsg && <p className="hint">{quickMsg}</p>}
+              {pinMsg && <p className={pinMsg.bad ? "error" : "hint"}>{pinMsg.text}</p>}
             </>
           )}
           <div className="danger-zone">

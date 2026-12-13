@@ -20,9 +20,12 @@ export function Field(props: {
   spellCheck?: boolean;
   /** Password fields only: hide the Show / Hide button (e.g. TokenField, which has its own Paste button). */
   noReveal?: boolean;
+  /** Optional DOM id for the input (lets callers focus it, e.g. to point at a missing value). */
+  id?: string;
 }) {
   const ro = !props.onChange;
-  const id = useId();
+  const autoId = useId();
+  const id = props.id ?? autoId;
   if (props.type === "password" && !props.multiline && !props.noReveal) {
     return (
       <div className={`field ${props.wide ? "wide" : ""}${props.className ? ` ${props.className}` : ""}`}>

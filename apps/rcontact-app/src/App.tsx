@@ -291,6 +291,21 @@ function MainWindow(props: {
     confirmDiscard(() => void openSelected(id));
   };
 
+  // Enter in the search box: select the first match and hand the keyboard to the list. Looks the list up
+  // afresh because the visible one is debounced and may lag the last keystroke.
+  const jumpToFirstMatch = async () => {
+    try {
+      const fresh = await backend.listContacts(query, letter === "All" ? null : letter);
+      if (fresh.length === 0) return;
+      const wasDirty = dirty;
+      await select(fresh[0].id);
+      // With unsaved edits the "Discard changes?" dialog is up; leave the keyboard to it.
+      if (!wasDirty) document.getElementById("contact-table")?.focus({ preventScroll: true });
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+
   const openSelected = async (id: string) => {
     try {
       setSelectedId(id);
@@ -606,7 +621,7 @@ function MainWindow(props: {
         )}
       </div>
       {!hideSearch && (
-        <SearchBox value={query} onChange={setQuery} />
+        <SearchBox value={query} onChange={setQuery} onEnter={mobile ? undefined : () => void jumpToFirstMatch()} />
       )}
       <div className="tb-group">
         <SyncButton state={syncButtonState} title={syncButtonTitle} onClick={onSync} />

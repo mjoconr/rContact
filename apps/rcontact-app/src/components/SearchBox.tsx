@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { backend, errorText } from "../api";
 import type { VoiceEvent } from "../types";
 
+/** Anything that means a dialog / popup owns the keyboard (Modal, confirm + update dialogs, QR scanner, menus). */
+const MODAL_SELECTOR = ".modal-backdrop, .sheet-overlay, .scan-overlay, .more-popover, [role=dialog], [role=alertdialog], [aria-modal=true]";
+
 const PERMISSION_HINT = "Enable Microphone & Speech Recognition for rContact in iOS Settings.";
 
 /** Crisp microphone glyph (inherits the button colour). */
@@ -34,10 +37,17 @@ function MicIcon() {
  * listening stops on a second tap or by itself after a short pause, leaving the text in
  * the box. On desktop / browser the mic is hidden (the backend reports it unavailable).
  */
-export function SearchBox(props: { value: string; onChange: (v: string) => void }) {
+export function SearchBox(props: {
+  value: string;
+  onChange: (v: string) => void;
+  /** Desktop: Enter jumps to the first match (the caller selects it). Without it, Enter just closes the keyboard. */
+  onEnter?: () => void;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const onChangeRef = useRef(props.onChange);
   onChangeRef.current = props.onChange;
+  const valueRef = useRef(props.value);
+  valueRef.current = props.value;
   const sessionRef = useRef(0);
   const listeningRef = useRef(false);
   const hintTimer = useRef<number | undefined>(undefined);
@@ -72,6 +82,55 @@ export function SearchBox(props: { value: string; onChange: (v: string) => void 
       }
     };
   }, []);
+
+  // Type-to-search: with a contact row selected (focus on the list or nowhere in particular) just start
+  // typing and the text goes into this box; Esc clears it. Never fires while a text field, a dialog or an
+  // open menu has the keyboard, or for Ctrl / Cmd / Alt shortcuts.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const input = inputRef.current;
+      if (!input || e.defaultPrevented || e.isComposing) return;
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      if (t === input) return; // the box's own handler deals with Enter / Esc
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      if (document.querySelector(MODAL_SELECTOR)) return;
+      if (e.key === "Escape") {
+        if (valueRef.current) {
+          e.preventDefault();
+          onChangeRef.current("");
+        }
+        return;
+      }
+      const altGr = typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
+      if (!altGr && (e.ctrlKey || e.metaKey || e.altKey)) return;
+      if (e.key.length !== 1) return; // arrows, F-keys, Tab, dead keys…
+      // Space still presses a focused button, and never starts a search.
+      if (e.key === " " && (!valueRef.current || (t && /^(BUTTON|A|SUMMARY)$/.test(t.tagName)))) return;
+      e.preventDefault();
+      const next = valueRef.current + e.key;
+      valueRef.current = next;
+      onChangeRef.current(next);
+      input.focus();
+      window.requestAnimationFrame(() => input.setSelectionRange(next.length, next.length));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      if (props.onEnter) {
+        e.preventDefault();
+        props.onEnter();
+      } else {
+        inputRef.current?.blur();
+      }
+    } else if (e.key === "Escape" && props.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      props.onChange("");
+    }
+  };
 
   const startVoice = async () => {
     const session = ++sessionRef.current;
@@ -129,7 +188,7 @@ export function SearchBox(props: { value: string; onChange: (v: string) => void 
         placeholder={listening ? "Listening…" : "🔍 Search names, phones, notes…"}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && inputRef.current?.blur()}
+        onKeyDown={onInputKey}
         aria-label="Search"
       />
       <div className="search-actions">

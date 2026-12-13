@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { ContactSummary } from "../types";
 
 export const LETTERS = ["All", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""), "#"];
@@ -40,8 +40,27 @@ export function ContactTable(props: {
   selectedId: string | null;
   onSelect: (id: string) => void;
 }) {
+  // Keep the selected row visible (after Enter in the search box, or arrow-key moves).
+  const firstId = props.contacts[0]?.id ?? "";
+  useEffect(() => {
+    document.querySelector("table.contacts tr.selected")?.scrollIntoView({ block: "nearest" });
+  }, [props.selectedId, firstId]);
+  // The list is focusable, so clicking a row puts the keyboard on it: ↑ / ↓ / Home / End move the
+  // selection, and typing anything starts a search (see SearchBox).
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey || props.contacts.length === 0) return;
+    const i = props.contacts.findIndex((c) => c.id === props.selectedId);
+    let j: number;
+    if (e.key === "ArrowDown") j = Math.min(props.contacts.length - 1, i + 1);
+    else if (e.key === "ArrowUp") j = Math.max(0, i < 0 ? 0 : i - 1);
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = props.contacts.length - 1;
+    else return;
+    e.preventDefault();
+    if (j !== i) props.onSelect(props.contacts[j].id);
+  };
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" id="contact-table" tabIndex={0} onKeyDown={onKeyDown}>
       <table className="contacts">
         <thead>
           <tr>
