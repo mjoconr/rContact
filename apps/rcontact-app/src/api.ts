@@ -67,6 +67,8 @@ export interface Backend {
   emptyTrash(): Promise<number>;
   scanNotes(id: string): Promise<NoteScan>;
   extractCredential(id: string, suggestion: CredentialSuggestion): Promise<Contact>;
+  /** Replace passwords already saved as Logins that still sit in the notes with "[moved to Login: …]". */
+  cleanMovedSecrets(id: string): Promise<Contact>;
   generatePassword(length: number, symbols: boolean): Promise<string>;
   /** Copies text and clears the clipboard after `clearAfterSecs` if unchanged. */
   copySecret(text: string, clearAfterSecs: number): Promise<void>;
@@ -196,6 +198,7 @@ function createTauriBackend(): Backend {
     emptyTrash: () => call("empty_trash"),
     scanNotes: (id) => call("scan_notes", { id }),
     extractCredential: (id, suggestion) => call("extract_credential", { id, suggestion }),
+    cleanMovedSecrets: (id) => call("clean_moved_secrets", { id }),
     generatePassword: (length, symbols) => call("generate_password", { length, symbols }),
     copySecret: (text, clearAfterSecs) => call("copy_secret", { text, clearAfterSecs }),
     getLockSettings: () => call("get_lock_settings"),

@@ -145,11 +145,16 @@ export interface CredentialSuggestion {
   is_pin: boolean;
   confidence: Confidence;
   lines: number[];
+  /** Exact byte range of the password inside the note; only that value is replaced when moved. */
+  value_start?: number | null;
+  value_end?: number | null;
 }
 
 export interface NoteScan {
   flagged: boolean;
   suggestions: CredentialSuggestion[];
+  /** Passwords already saved as Logins that are still sitting in the notes. */
+  already_moved?: number;
 }
 
 export interface VaultFile {

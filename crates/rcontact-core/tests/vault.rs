@@ -216,7 +216,7 @@ fn change_password() {
 }
 
 #[test]
-fn scan_and_extract_keeps_note() {
+fn scan_and_extract_replaces_only_the_password() {
     let dir = tempfile::tempdir().unwrap();
     let (_p, mut v) = create(&dir, "v");
     let c = v.upsert_contact(sample()).unwrap();
@@ -227,7 +227,11 @@ fn scan_and_extract_keeps_note() {
     assert_eq!(s.password, "PlainTextPw!42");
     let updated = v.extract_credential(&c.id, s).unwrap();
     assert_eq!(updated.credentials.len(), 2);
-    assert_eq!(updated.note1, sample().note1, "original note untouched");
+    assert_eq!(
+        updated.note1, "MyGov login: ronnie42 password: [moved to Login: MyGov]",
+        "only the password value is replaced"
+    );
+    assert_eq!(updated.note2, sample().note2, "other note untouched");
     assert!(!v.scan_notes(&c.id).unwrap().flagged);
     assert!(!v.search("", None)[0].flagged_notes);
     assert_eq!(v.search("", None)[0].login_count, 2);

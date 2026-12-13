@@ -708,6 +708,13 @@ async fn extract_credential(
     with_vault!(state, v => v.extract_credential(&id, &suggestion).map(redact::redacted).map_err(friendly))
 }
 
+/// Replace passwords / PINs that are already saved as Logins but still sit
+/// verbatim in the contact's notes with "[moved to Login: <label>]".
+#[tauri::command]
+async fn clean_moved_secrets(state: State<'_, AppState>, id: String) -> CmdResult<Contact> {
+    with_vault!(state, v => v.clean_moved_secrets(&id).map(|(c, _)| redact::redacted(c)).map_err(friendly))
+}
+
 #[tauri::command]
 fn generate_password(length: usize, symbols: bool) -> String {
     password::generate_password(length, symbols)
@@ -1891,6 +1898,7 @@ pub fn run() {
             empty_trash,
             scan_notes,
             extract_credential,
+            clean_moved_secrets,
             generate_password,
             generate_password_with,
             totp_code,

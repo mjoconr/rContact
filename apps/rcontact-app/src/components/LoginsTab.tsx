@@ -476,7 +476,10 @@ function SuggestionBanner(props: {
   return (
     <div className="banner warn">
       <strong>🔑 Found what looks like a password in the notes.</strong>
-      <p>Move it into a secure login below. Your original note stays exactly as it is.</p>
+      <p>
+        Move it into a secure login below. In the note, only the password is replaced with{" "}
+        <code>[moved to Login: …]</code>; the website, username and the rest of the note stay as they are.
+      </p>
       {props.scan.suggestions.map((s, i) => (
         <div className="suggestion" key={i}>
           <span>
@@ -493,6 +496,24 @@ function SuggestionBanner(props: {
   );
 }
 
+function MovedSecretsBanner(props: { count: number; onClean: () => void; busy: boolean }) {
+  const n = props.count;
+  return (
+    <div className="banner warn">
+      <strong>
+        🔑 {n} password{n === 1 ? " is" : "s are"} already saved as a Login but still in the notes.
+      </strong>
+      <p>
+        An earlier version copied {n === 1 ? "it" : "them"} without touching the note. Replace{" "}
+        {n === 1 ? "it" : "each one"} with <code>[moved to Login: …]</code>; the rest of the note stays as it is.
+      </p>
+      <button className="primary" disabled={props.busy} onClick={props.onClean}>
+        Remove {n} already-moved password{n === 1 ? "" : "s"} from notes
+      </button>
+    </div>
+  );
+}
+
 export function LoginsTab(props: {
   draft: Contact;
   setDraft: (c: Contact) => void;
@@ -500,6 +521,7 @@ export function LoginsTab(props: {
   isNew: boolean;
   dirty: boolean;
   onExtract: (s: CredentialSuggestion) => Promise<void>;
+  onCleanMoved: () => Promise<void>;
   notify: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -519,9 +541,25 @@ export function LoginsTab(props: {
       setBusy(false);
     }
   };
+  const cleanMoved = async () => {
+    if (props.dirty) {
+      props.notify("Please Save your changes first.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await props.onCleanMoved();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const alreadyMoved = props.scan?.already_moved ?? 0;
   return (
     <div className="logins">
       {props.scan?.flagged && !props.isNew && <SuggestionBanner scan={props.scan} onExtract={extract} busy={busy} />}
+      {alreadyMoved > 0 && !props.isNew && (
+        <MovedSecretsBanner count={alreadyMoved} onClean={cleanMoved} busy={busy} />
+      )}
       {draft.credentials.length === 0 && <p className="muted">No logins saved for this contact yet.</p>}
       {draft.credentials.map((c, i) => (
         <LoginCard

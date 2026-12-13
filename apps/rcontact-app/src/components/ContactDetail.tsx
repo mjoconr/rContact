@@ -310,9 +310,11 @@ export function ContactDetail(props: {
   isNew: boolean;
   dirty: boolean;
   onExtract: (s: CredentialSuggestion) => Promise<void>;
+  onCleanMoved: () => Promise<void>;
   notify: (m: string) => void;
 }) {
   const d = props.draft;
+  const warn = !!props.scan?.flagged || (!props.isNew && (props.scan?.already_moved ?? 0) > 0);
   const set = (p: Partial<Contact>) => props.setDraft({ ...d, ...p });
   const secrets = [
     ...(props.scan?.suggestions.map((s) => s.password) ?? []),
@@ -331,9 +333,9 @@ export function ContactDetail(props: {
             onClick={() => props.setTab(t)}
           >
             {t}
-            {t === "Logins" && (d.credentials.length > 0 || props.scan?.flagged) && (
-              <span className={`tab-badge ${props.scan?.flagged ? "warn" : ""}`}>
-                {props.scan?.flagged ? "!" : d.credentials.length}
+            {t === "Logins" && (d.credentials.length > 0 || warn) && (
+              <span className={`tab-badge ${warn ? "warn" : ""}`}>
+                {warn ? "!" : d.credentials.length}
               </span>
             )}
           </button>
@@ -355,6 +357,7 @@ export function ContactDetail(props: {
             isNew={props.isNew}
             dirty={props.dirty}
             onExtract={props.onExtract}
+            onCleanMoved={props.onCleanMoved}
             notify={props.notify}
           />
         )}

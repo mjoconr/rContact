@@ -1042,19 +1042,107 @@ impl Vault {
         Ok(scanner::scan_contact(c))
     }
 
-    /// One-click "move into a Login": adds a credential, leaves the note untouched.
+    /// One-click "move into a Login": adds the credential and replaces **only**
+    /// the password / PIN value in the source note with
+    /// `[moved to Login: <label>]` (URL, username, labels and the rest of the
+    /// note stay as they are). Both changes are saved together.
+    ///
+    /// The note must still hold exactly `suggestion.password` at
+    /// `value_start..value_end`; if it was edited since it was scanned, nothing
+    /// is changed and an error asks for a fresh scan.
     pub fn extract_credential(
         &mut self,
         id: &str,
         suggestion: &CredentialSuggestion,
+    ) -> Result<Contact> {
+        self.extract_credentials(id, std::slice::from_ref(suggestion))
+    }
+
+    /// Move several suggestions of one contact into Logins in a single save.
+    /// Values are replaced back-to-front per note so earlier offsets stay valid.
+    pub fn extract_credentials(
+        &mut self,
+        id: &str,
+        suggestions: &[CredentialSuggestion],
     ) -> Result<Contact> {
         let mut c = self
             .contacts
             .get(id)
             .cloned()
             .ok_or_else(|| Error::NotFound(id.into()))?;
-        c.credentials.push(suggestion.to_credential());
+        let stale = || {
+            Error::Invalid(
+                "the note changed since it was scanned, so nothing was moved; \
+                 please reopen the contact and try again"
+                    .into(),
+            )
+        };
+        let mut note1_edits: Vec<(usize, usize, String)> = Vec::new();
+        let mut note2_edits: Vec<(usize, usize, String)> = Vec::new();
+        for s in suggestions {
+            if s.password.is_empty() {
+                // Username-only suggestion: nothing secret to take out of the note.
+                continue;
+            }
+            let (note, edits) = match s.source_field.as_str() {
+                "note1" => (&c.note1, &mut note1_edits),
+                "note2" => (&c.note2, &mut note2_edits),
+                other => return Err(Error::Invalid(format!("unknown note field {other:?}"))),
+            };
+            let (start, end) = match (s.value_start, s.value_end) {
+                (Some(a), Some(b)) => (a, b),
+                // Older clients send no span: locate the value with a fresh scan.
+                _ => scanner::scan_note(note, &s.source_field, "")
+                    .into_iter()
+                    .find(|x| x.password == s.password)
+                    .and_then(|x| x.value_start.zip(x.value_end))
+                    .ok_or_else(stale)?,
+            };
+            if note.get(start..end) != Some(s.password.as_str()) {
+                return Err(stale());
+            }
+            edits.push((start, end, scanner::moved_marker(&s.label)));
+        }
+        if !note1_edits.is_empty() {
+            c.note1 = scanner::replace_spans(&c.note1, &note1_edits).ok_or_else(stale)?;
+        }
+        if !note2_edits.is_empty() {
+            c.note2 = scanner::replace_spans(&c.note2, &note2_edits).ok_or_else(stale)?;
+        }
+        for s in suggestions {
+            c.credentials.push(s.to_credential());
+        }
         self.upsert_contact(c)
+    }
+
+    /// Clean-up for Logins moved by earlier versions, which left the password
+    /// in the note: replace every scanner-detected password / PIN in
+    /// `note1` / `note2` whose exact value is already saved as one of this
+    /// contact's Logins with `[moved to Login: <label>]`, in one save.
+    /// Returns the updated contact and how many values were replaced
+    /// (0 = nothing to do, nothing saved).
+    pub fn clean_moved_secrets(&mut self, id: &str) -> Result<(Contact, usize)> {
+        let mut c = self
+            .contacts
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Error::NotFound(id.into()))?;
+        let found = scanner::moved_secrets(&c);
+        if found.is_empty() {
+            return Ok((c, 0));
+        }
+        let edits = |field: &str| -> Vec<(usize, usize, String)> {
+            found
+                .iter()
+                .filter(|m| m.source_field == field)
+                .map(|m| (m.value_start, m.value_end, scanner::moved_marker(&m.label)))
+                .collect()
+        };
+        let bad = || Error::Invalid("could not update the note".into());
+        c.note1 = scanner::replace_spans(&c.note1, &edits("note1")).ok_or_else(bad)?;
+        c.note2 = scanner::replace_spans(&c.note2, &edits("note2")).ok_or_else(bad)?;
+        let saved = self.upsert_contact(c)?;
+        Ok((saved, found.len()))
     }
 
     /// Check that `password` is this vault's master password, without changing

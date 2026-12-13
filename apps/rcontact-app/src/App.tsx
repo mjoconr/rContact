@@ -421,7 +421,26 @@ function MainWindow(props: {
       setDraft(c);
       setScan(await backend.scanNotes(c.id));
       await refreshList();
-      notify(`Saved "${s.label}" as a secure login. The original note was left unchanged.`);
+      notify(
+        `Saved "${s.label}" as a secure login. In the note, only the ${s.is_pin ? "PIN" : "password"} was replaced with [moved to Login: …]; the rest of the note is unchanged.`,
+      );
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+
+  const onCleanMoved = async () => {
+    if (!saved) return;
+    const n = scan?.already_moved ?? 0;
+    try {
+      const c = await backend.cleanMovedSecrets(saved.id);
+      setSaved(c);
+      setDraft(c);
+      setScan(await backend.scanNotes(c.id));
+      await refreshList();
+      notify(
+        `Removed ${n} already-moved password${n === 1 ? "" : "s"} from the notes. Each was replaced with [moved to Login: …]; the rest of the note is unchanged.`,
+      );
     } catch (e) {
       notify(errorText(e));
     }
@@ -717,6 +736,7 @@ function MainWindow(props: {
       isNew={isNew}
       dirty={dirty}
       onExtract={onExtract}
+      onCleanMoved={onCleanMoved}
       notify={notify}
     />
   ) : (

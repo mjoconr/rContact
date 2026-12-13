@@ -118,7 +118,11 @@ export function mockScan(c: Contact): NoteScan {
       });
     }
   }
-  return { flagged: suggestions.length > 0, suggestions };
+  let already_moved = 0;
+  for (const field of ["note1", "note2"] as const) {
+    for (const cr of c.credentials) if (cr.password && c[field].includes(cr.password)) already_moved++;
+  }
+  return { flagged: suggestions.length > 0, suggestions, already_moved };
 }
 
 function sortKey(c: Contact): string {
@@ -378,7 +382,18 @@ export function createMockBackend(): Backend {
     scanNotes: async (id) => delay(mockScan(cur().contacts.get(id)!)),
     extractCredential: async (id, s) => {
       const c = cur().contacts.get(id)!;
+      const field = s.source_field === "note2" ? "note2" : "note1";
+      c[field] = c[field].replace(s.password, s.label ? `[moved to Login: ${s.label}]` : "[moved to Login]");
       c.credentials.push(newCredential({ label: s.label, url: s.url, username: s.username, password: s.password, source: s.source_field, notes: s.is_pin ? "PIN" : "" }));
+      return delay(redact(c));
+    },
+    cleanMovedSecrets: async (id) => {
+      const c = cur().contacts.get(id)!;
+      for (const field of ["note1", "note2"] as const) {
+        for (const cr of c.credentials) {
+          if (cr.password) c[field] = c[field].split(cr.password).join(`[moved to Login: ${cr.label}]`);
+        }
+      }
       return delay(redact(c));
     },
     generatePassword: async (length, symbols) => {

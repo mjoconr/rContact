@@ -2,9 +2,15 @@
 //! free-text Notes fields (a common habit in old phone books) and turns
 //! them into one-click [`CredentialSuggestion`]s.
 //!
-//! The scanner never modifies data: the UI offers "Move into a Login" which
-//! creates an encrypted [`CredentialEntry`] and leaves the original note as-is.
+//! The scanner itself never modifies data. It records the exact UTF-8 byte
+//! range of every password / PIN value it finds, so that "Move into a Login"
+//! ([`crate::Vault::extract_credential`]) can create an encrypted
+//! [`CredentialEntry`] and replace **only that value** in the note with
+//! `[moved to Login: <label>]`, leaving the URL, username, labels and the rest
+//! of the note exactly as they were. Values that earlier versions already
+//! copied into a Login but left in the note are found by [`moved_secrets`].
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -38,6 +44,12 @@ pub struct Finding {
     /// For usernames: came from an explicit "user"/"login" keyword (vs. "email"/"account").
     #[serde(default)]
     pub strict: bool,
+    /// Byte offset of `value` inside the scanned note (start, inclusive).
+    #[serde(default)]
+    pub start: usize,
+    /// Byte offset of `value` inside the scanned note (end, exclusive).
+    #[serde(default)]
+    pub end: usize,
 }
 
 /// A proposed login extracted from a note.
@@ -54,6 +66,13 @@ pub struct CredentialSuggestion {
     pub confidence: Confidence,
     /// 0-based line numbers in the note that produced this suggestion.
     pub lines: Vec<usize>,
+    /// Exact UTF-8 byte range (`value_start..value_end`) of `password` inside
+    /// the source note. Used to replace just the value when it is moved into a
+    /// Login. `None` for username-only suggestions.
+    #[serde(default)]
+    pub value_start: Option<usize>,
+    #[serde(default)]
+    pub value_end: Option<usize>,
     /// Internal: username came from an explicit login keyword.
     #[serde(skip)]
     pub strict_user: bool,
@@ -88,6 +107,23 @@ impl CredentialSuggestion {
 pub struct NoteScan {
     pub flagged: bool,
     pub suggestions: Vec<CredentialSuggestion>,
+    /// Passwords / PINs that are already saved as a Login on this contact but
+    /// are still sitting verbatim in a note (moved by an earlier version that
+    /// left the note untouched). See [`moved_secrets`].
+    #[serde(default)]
+    pub already_moved: usize,
+}
+
+/// A password / PIN value in a note that is already saved as one of the
+/// contact's Logins. Carries no secret, only where it is and which Login has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedSecret {
+    /// `"note1"` or `"note2"`.
+    pub source_field: String,
+    /// Label of the Login that already holds this value.
+    pub label: String,
+    pub value_start: usize,
+    pub value_end: usize,
 }
 
 const PASSWORD_KW: &str = r"pass\s*words?|passwd|pword|pwd|p/w|pw|pass|passcode|pass\s*code|secret|security\s*code|access\s*code";
@@ -137,6 +173,67 @@ fn url_regex() -> &'static Regex {
     })
 }
 
+/// Marker the app writes into a note in place of a password / PIN it moved
+/// into a Login, e.g. `[moved to Login: NAB]`.
+#[allow(clippy::expect_used)]
+fn marker_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\[moved to login(?::[^\]\r\n]*)?\]").expect(STATIC_RE))
+}
+
+/// Stand-in byte for marker text while scanning (not whitespace, so a
+/// "Password: [moved to Login]" line is not mistaken for a keyword-only line).
+const MASK: char = '\u{1}';
+
+/// Hide `[moved to Login: ...]` markers from the heuristics so they are never
+/// re-flagged as passwords or usernames. Byte offsets stay identical.
+fn mask_markers(note: &str) -> Cow<'_, str> {
+    if !marker_regex().is_match(note) {
+        return Cow::Borrowed(note);
+    }
+    let mut bytes = note.as_bytes().to_vec();
+    for m in marker_regex().find_iter(note) {
+        for b in &mut bytes[m.range()] {
+            *b = MASK as u8;
+        }
+    }
+    // Whole UTF-8 sequences were replaced by ASCII, so this cannot fail.
+    Cow::Owned(String::from_utf8(bytes).unwrap_or_else(|_| note.to_string()))
+}
+
+/// Lines of `note` (same split as [`str::lines`]) with each line's byte offset.
+fn lines_with_offsets(note: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    for raw in note.split_inclusive('\n') {
+        let line = raw.strip_suffix('\n').unwrap_or(raw);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        out.push((pos, line));
+        pos += raw.len();
+    }
+    out
+}
+
+/// Byte offset of `inner` (a subslice of `outer`) inside `outer`.
+fn offset_in(outer: &str, inner: &str) -> usize {
+    (inner.as_ptr() as usize).saturating_sub(outer.as_ptr() as usize)
+}
+
+/// Text written into a note in place of a moved password / PIN.
+pub fn moved_marker(label: &str) -> String {
+    let clean: String = label
+        .chars()
+        .filter(|c| !matches!(*c, '[' | ']' | '\r' | '\n' | MASK))
+        .collect();
+    let clean: String = clean.trim().chars().take(60).collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        "[moved to Login]".to_string()
+    } else {
+        format!("[moved to Login: {clean}]")
+    }
+}
+
 fn clean_value(v: &str) -> String {
     v.trim_end_matches(['.', ')', ']']).trim().to_string()
 }
@@ -153,12 +250,14 @@ fn looks_like_strong_token(tok: &str) -> bool {
     lower && digit && (upper || symbol)
 }
 
-/// Find raw hits in one note.
+/// Find raw hits in one note. Every [`Finding`] carries the exact byte range
+/// of its value inside `note`; `[moved to Login: ...]` markers are ignored.
 pub fn find_secrets(note: &str) -> Vec<Finding> {
+    let masked = mask_markers(note);
+    let lines = lines_with_offsets(&masked);
     let mut out = Vec::new();
-    let lines: Vec<&str> = note.lines().collect();
     let mut skip_next = false;
-    for (i, line) in lines.iter().enumerate() {
+    for (i, &(off, line)) in lines.iter().enumerate() {
         if skip_next {
             skip_next = false;
             // value line consumed by previous "Password:" style line
@@ -166,6 +265,14 @@ pub fn find_secrets(note: &str) -> Vec<Finding> {
         }
         let mut line_hits = 0;
         for cap in kw_regex().captures_iter(line) {
+            let Some(val) = cap.name("val") else {
+                continue;
+            };
+            if val.as_str().contains(MASK) {
+                // "pass: [moved to Login: X]" - already handled.
+                line_hits += 1;
+                continue;
+            }
             let kind = if cap.name("pin").is_some() {
                 FindingKind::Pin
             } else if cap.name("pw").is_some() {
@@ -173,7 +280,7 @@ pub fn find_secrets(note: &str) -> Vec<Finding> {
             } else {
                 FindingKind::Username
             };
-            let value = clean_value(&cap["val"]);
+            let value = clean_value(val.as_str());
             if value.is_empty() {
                 continue;
             }
@@ -184,45 +291,64 @@ pub fn find_secrets(note: &str) -> Vec<Finding> {
                 kind
             };
             let strict = cap.name("user").is_some();
+            // `clean_value` only trims the end of a whitespace-free token,
+            // so the cleaned value starts where the capture starts.
+            let start = off + val.start();
             out.push(Finding {
                 kind,
+                end: start + value.len(),
                 value,
                 line: i,
                 strict,
+                start,
             });
             line_hits += 1;
         }
         for cap in pin_bare_regex().captures_iter(line) {
+            let Some(val) = cap.name("val") else {
+                continue;
+            };
             out.push(Finding {
                 kind: FindingKind::Pin,
-                value: cap["val"].to_string(),
+                value: val.as_str().to_string(),
                 line: i,
                 strict: false,
+                start: off + val.start(),
+                end: off + val.end(),
             });
             line_hits += 1;
         }
         if line_hits == 0 {
             if let Some(cap) = kw_only_line_regex().captures(line) {
-                // "Password" on its own line → value is the next non-empty line's first token
-                if let Some(next) = lines.get(i + 1) {
+                // "Password" on its own line → value is the next line's first token
+                if let Some(&(next_off, next)) = lines.get(i + 1) {
                     if let Some(tok) = next.split_whitespace().next() {
-                        let kind = if cap.name("pin").is_some()
-                            && tok.chars().all(|c| c.is_ascii_digit())
-                        {
-                            FindingKind::Pin
-                        } else if cap.name("user").is_some() || cap.name("acct").is_some() {
-                            FindingKind::Username
+                        if tok.contains(MASK) {
+                            skip_next = true;
+                            line_hits += 1;
                         } else {
-                            FindingKind::Password
-                        };
-                        out.push(Finding {
-                            kind,
-                            value: clean_value(tok),
-                            line: i + 1,
-                            strict: cap.name("user").is_some(),
-                        });
-                        skip_next = true;
-                        line_hits += 1;
+                            let kind = if cap.name("pin").is_some()
+                                && tok.chars().all(|c| c.is_ascii_digit())
+                            {
+                                FindingKind::Pin
+                            } else if cap.name("user").is_some() || cap.name("acct").is_some() {
+                                FindingKind::Username
+                            } else {
+                                FindingKind::Password
+                            };
+                            let value = clean_value(tok);
+                            let start = next_off + offset_in(next, tok);
+                            out.push(Finding {
+                                kind,
+                                end: start + value.len(),
+                                value,
+                                line: i + 1,
+                                strict: cap.name("user").is_some(),
+                                start,
+                            });
+                            skip_next = true;
+                            line_hits += 1;
+                        }
                     }
                 }
             }
@@ -233,21 +359,28 @@ pub fn find_secrets(note: &str) -> Vec<Finding> {
             if before.ends_with('@') {
                 continue;
             }
+            let value = clean_value(m.as_str());
+            let start = off + m.start();
             out.push(Finding {
                 kind: FindingKind::Url,
-                value: clean_value(m.as_str()),
+                end: start + value.len(),
+                value,
                 line: i,
                 strict: false,
+                start,
             });
         }
         if line_hits == 0 {
             let toks: Vec<&str> = line.split_whitespace().collect();
             if toks.len() == 1 && looks_like_strong_token(toks[0]) {
+                let start = off + offset_in(line, toks[0]);
                 out.push(Finding {
                     kind: FindingKind::Password,
                     value: toks[0].to_string(),
                     line: i,
                     strict: false,
+                    start,
+                    end: start + toks[0].len(),
                 });
             }
         }
@@ -272,7 +405,11 @@ fn heading_label(lines: &[&str], line: usize) -> Option<String> {
             .trim()
             .trim_end_matches([':', '-', ','])
             .trim();
-        if !pre.is_empty() && pre.len() <= 40 && kw_regex().find(pre).is_none() {
+        if !pre.is_empty()
+            && pre.len() <= 40
+            && !pre.contains(MASK)
+            && kw_regex().find(pre).is_none()
+        {
             return Some(pre.to_string());
         }
     }
@@ -281,6 +418,7 @@ fn heading_label(lines: &[&str], line: usize) -> Option<String> {
     }
     let prev = lines[line - 1].trim().trim_end_matches(':').trim();
     if prev.is_empty()
+        || prev.contains(MASK)
         || prev.len() > 40
         || kw_regex().is_match(prev)
         || kw_only_line_regex().is_match(prev)
@@ -294,7 +432,11 @@ fn heading_label(lines: &[&str], line: usize) -> Option<String> {
 /// Scan a single note into suggestions.
 pub fn scan_note(note: &str, source_field: &str, default_label: &str) -> Vec<CredentialSuggestion> {
     let findings = find_secrets(note);
-    let lines: Vec<&str> = note.lines().collect();
+    let masked = mask_markers(note);
+    let lines: Vec<&str> = lines_with_offsets(&masked)
+        .into_iter()
+        .map(|(_, l)| l)
+        .collect();
     let mut out: Vec<CredentialSuggestion> = Vec::new();
     let mut cur: Option<CredentialSuggestion> = None;
     let mut pending_url = String::new();
@@ -308,6 +450,8 @@ pub fn scan_note(note: &str, source_field: &str, default_label: &str) -> Vec<Cre
         is_pin: false,
         confidence: Confidence::Low,
         lines: vec![],
+        value_start: None,
+        value_end: None,
         strict_user: false,
     };
 
@@ -371,6 +515,8 @@ pub fn scan_note(note: &str, source_field: &str, default_label: &str) -> Vec<Cre
             }
             FindingKind::Password | FindingKind::Pin => {
                 c.password = f.value.clone();
+                c.value_start = Some(f.start);
+                c.value_end = Some(f.end);
                 c.is_pin = f.kind == FindingKind::Pin;
                 c.confidence = c.confidence.max(if keyword_line {
                     Confidence::High
@@ -410,16 +556,77 @@ pub fn scan_contact(c: &Contact) -> NoteScan {
     };
     let mut suggestions = scan_note(&c.note1, "note1", &default_label);
     suggestions.extend(scan_note(&c.note2, "note2", &default_label));
-    // Drop suggestions that are already saved as credentials.
+    // Drop suggestions that are already saved as credentials (including the
+    // username-only leftover once a moved password was replaced by a marker).
     suggestions.retain(|s| {
-        !c.credentials
-            .iter()
-            .any(|cr| !s.password.is_empty() && cr.password == s.password)
+        !c.credentials.iter().any(|cr| {
+            if s.password.is_empty() {
+                !s.username.is_empty() && cr.username == s.username
+            } else {
+                cr.password == s.password
+            }
+        })
     });
     NoteScan {
         flagged: !suggestions.is_empty(),
         suggestions,
+        already_moved: moved_secrets(c).len(),
     }
+}
+
+/// Passwords / PINs the scanner finds in `note1` / `note2` whose exact value is
+/// already saved as one of this contact's Logins (left behind by versions that
+/// copied the value without touching the note). Only scanner-detected secret
+/// values with an exact match are returned, never arbitrary words.
+pub fn moved_secrets(c: &Contact) -> Vec<MovedSecret> {
+    let mut out: Vec<MovedSecret> = Vec::new();
+    for (field, note) in [("note1", &c.note1), ("note2", &c.note2)] {
+        for f in find_secrets(note) {
+            if !matches!(f.kind, FindingKind::Password | FindingKind::Pin) || f.value.is_empty() {
+                continue;
+            }
+            if note.get(f.start..f.end) != Some(f.value.as_str()) {
+                continue;
+            }
+            let Some(cr) = c
+                .credentials
+                .iter()
+                .find(|cr| !cr.password.is_empty() && cr.password == f.value)
+            else {
+                continue;
+            };
+            let overlaps = out
+                .iter()
+                .any(|m| m.source_field == field && f.start < m.value_end && m.value_start < f.end);
+            if !overlaps {
+                out.push(MovedSecret {
+                    source_field: field.to_string(),
+                    label: cr.label.clone(),
+                    value_start: f.start,
+                    value_end: f.end,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Replace byte ranges of `note` with new text, back-to-front so earlier
+/// offsets stay valid. Returns `None` when a range is out of bounds, not on a
+/// character boundary, or overlaps another range.
+pub fn replace_spans(note: &str, spans: &[(usize, usize, String)]) -> Option<String> {
+    let mut sorted: Vec<&(usize, usize, String)> = spans.iter().collect();
+    sorted.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
+    let mut out = note.to_string();
+    let mut limit = note.len();
+    for (start, end, text) in sorted {
+        if start > end || *end > limit || note.get(*start..*end).is_none() {
+            return None;
+        }
+        out.replace_range(*start..*end, text);
+        limit = *start;
+    }
+    Some(out)
 }
 
 /// Replace every password / PIN value found in `text` with bullets.
@@ -536,6 +743,93 @@ mod tests {
         assert_eq!(s[0].username, "rowan.r");
         assert_eq!(s[0].confidence, Confidence::Low);
         assert!(scan_note("email: ron@example.com", "note1", "x").is_empty());
+    }
+
+    fn span_of(note: &str, s: &CredentialSuggestion) -> String {
+        note[s.value_start.unwrap()..s.value_end.unwrap()].to_string()
+    }
+
+    #[test]
+    fn spans_are_exact_for_every_pattern() {
+        // inline key: value (with trailing punctuation trimmed)
+        let note = "https://example.com user: foo pass: bar.";
+        let s = scan_note(note, "note1", "x");
+        assert_eq!(s[0].password, "bar");
+        assert_eq!(span_of(note, &s[0]), "bar");
+        // bare "pin 1234"
+        let note = "Card PIN 4821 for the visa";
+        let s = scan_note(note, "note1", "x");
+        assert_eq!(span_of(note, &s[0]), "4821");
+        // keyword alone on its line, value on the next (CRLF too)
+        let note = "Telstra
+Password:
+  Secret123 extra
+";
+        let s = scan_note(note, "note1", "x");
+        assert_eq!(s[0].password, "Secret123");
+        assert_eq!(span_of(note, &s[0]), "Secret123");
+        // lone strong token, multi-byte text before it
+        let note = "Café ☕ router
+Xk9#pLm2qq";
+        let s = scan_note(note, "note2", "x");
+        assert_eq!(span_of(note, &s[0]), "Xk9#pLm2qq");
+        // multi-line
+        let note = "www.paypal.com
+login = sam@example.com
+password = Secret#2024
+";
+        let s = scan_note(note, "note1", "x");
+        assert_eq!(span_of(note, &s[0]), "Secret#2024");
+    }
+
+    #[test]
+    fn markers_are_never_flagged_again() {
+        for note in [
+            "MyGov login: sam42 password: [moved to Login: MyGov]",
+            "Password:
+[moved to Login: Telstra]
+other text here",
+            "[moved to Login]",
+            "pin [moved to Login: Bank]",
+        ] {
+            let s = scan_note(note, "note1", "x");
+            assert!(s.iter().all(|x| x.password.is_empty()), "{note}: {s:?}");
+            assert!(
+                s.iter().all(|x| !x.username.contains("moved")),
+                "{note}: {s:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn marker_text_is_sanitised() {
+        assert_eq!(moved_marker("NAB"), "[moved to Login: NAB]");
+        assert_eq!(moved_marker("  "), "[moved to Login]");
+        assert_eq!(
+            moved_marker(
+                "a]b[c
+d"
+            ),
+            "[moved to Login: abcd]"
+        );
+    }
+
+    #[test]
+    fn replace_spans_back_to_front() {
+        let note = "a: 111 b: 222 c: 333";
+        let out = replace_spans(
+            note,
+            &[
+                (3, 6, "X".into()),
+                (17, 20, "ZZZZ".into()),
+                (10, 13, "".into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(out, "a: X b:  c: ZZZZ");
+        assert!(replace_spans(note, &[(3, 6, "X".into()), (5, 8, "Y".into())]).is_none());
+        assert!(replace_spans(note, &[(3, 99, "X".into())]).is_none());
+        assert!(replace_spans("é", &[(1, 2, "X".into())]).is_none());
     }
 
     #[test]
