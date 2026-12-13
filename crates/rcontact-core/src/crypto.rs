@@ -12,7 +12,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
 };
-use rand::{rngs::OsRng, RngCore};
+use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -23,6 +23,11 @@ const CT_VERSION: u8 = 1;
 const NONCE_LEN: usize = 24;
 pub const KEY_LEN: usize = 32;
 
+/// OS entropy source (infallible wrapper: a failing OS RNG aborts via panic).
+pub(crate) fn sys_rng() -> UnwrapErr<SysRng> {
+    UnwrapErr(SysRng)
+}
+
 /// A 256-bit symmetric key that is wiped from memory on drop.
 #[derive(Clone)]
 pub struct SecretKey(Zeroizing<[u8; KEY_LEN]>);
@@ -30,7 +35,7 @@ pub struct SecretKey(Zeroizing<[u8; KEY_LEN]>);
 impl SecretKey {
     pub fn generate() -> Self {
         let mut k = Zeroizing::new([0u8; KEY_LEN]);
-        OsRng.fill_bytes(k.as_mut());
+        sys_rng().fill_bytes(k.as_mut());
         Self(k)
     }
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
@@ -87,7 +92,7 @@ impl KdfParams {
 
     pub fn with_cost(m_cost: u32, t_cost: u32, p_cost: u32) -> Self {
         let mut salt = [0u8; 16];
-        OsRng.fill_bytes(&mut salt);
+        sys_rng().fill_bytes(&mut salt);
         Self {
             algorithm: "argon2id-v19".into(),
             m_cost,
@@ -170,10 +175,10 @@ impl KeyBundle {
 pub fn encrypt(key: &SecretKey, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
     let cipher = XChaCha20Poly1305::new(key.as_bytes().into());
     let mut nonce = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce);
+    sys_rng().fill_bytes(&mut nonce);
     let ct = cipher
         .encrypt(
-            XNonce::from_slice(&nonce),
+            &XNonce::from(nonce),
             Payload {
                 msg: plaintext,
                 aad,
@@ -193,10 +198,10 @@ pub fn decrypt(key: &SecretKey, data: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec
         return Err(Error::Decrypt);
     }
     let cipher = XChaCha20Poly1305::new(key.as_bytes().into());
-    let nonce = XNonce::from_slice(&data[1..1 + NONCE_LEN]);
+    let nonce = XNonce::try_from(&data[1..1 + NONCE_LEN]).map_err(|_| Error::Decrypt)?;
     cipher
         .decrypt(
-            nonce,
+            &nonce,
             Payload {
                 msg: &data[1 + NONCE_LEN..],
                 aad,
