@@ -453,18 +453,25 @@ html.scanning #root { visibility: hidden; }
 .notes-tab .note-focused { flex: 0.45 1 120px; min-height: 120px; }
 .notes-tab .notes-custom { flex: 0 0 auto; margin-top: 2px; }
 .notes-tab .notes-custom .field:nth-last-child(-n + 2) { margin-bottom: 0; }
+.notes-tab .notes-custom-filled .field { margin-bottom: 4px; }
+/* Empty custom fields fold into one quiet line so the notes get the height. */
+.notes-tab .notes-custom-toggle {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  font-size: 0.85em;
+  color: var(--muted);
+  padding: 4px 2px;
+  margin-top: 2px;
+  text-decoration: none;
+}
+.notes-tab .notes-custom-toggle:hover,
+.notes-tab .notes-custom-toggle:focus-visible { color: var(--accent); text-decoration: underline; }
 .notes-tab .notes-call-log { flex: 0 1 auto; min-height: 0; max-height: 30%; overflow: auto; margin-top: 10px; }
 .notes-tab .notes-call-log h3 { margin-top: 0; }
 
-/* Narrow / phone layouts: keep the page scrollable with comfortable note heights. */
+/* Narrow / phone layouts keep the same fill-the-height behaviour; the tab scrolls
+   only when the minimum heights no longer fit (small screens, keyboard open). */
 @media (max-width: 768px) {
-  .tab-body.tab-notes {
-    display: block;
-    overflow: auto;
-  }
-  .notes-tab {
-    min-height: 100%;
-  }
   .notes-tab .note-even,
   .notes-tab .note-grow { min-height: 180px; }
   .notes-tab .note-focused { min-height: 140px; }

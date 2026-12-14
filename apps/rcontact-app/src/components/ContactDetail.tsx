@@ -209,6 +209,11 @@ function OverviewTab(props: { d: Contact; vault: VaultInfo; secrets: string[]; g
  * Notes tab: Note 1 / Note 2 stretch to fill the available height. An empty note
  * that isn't being edited shrinks to a compact box so the other note gets the room;
  * clicking into it gives it breathing room again.
+ *
+ * The Custom1-4 fields only take room when they are needed: with none of them filled
+ * they fold into one small "+ Custom fields" line, so the notes get the height. Once
+ * any custom field has data, the filled ones stay visible and the empty ones hide
+ * behind a "+ Add custom field" link. Either link shows all four for editing.
  */
 function NotesTab(props: {
   d: Contact;
@@ -219,6 +224,16 @@ function NotesTab(props: {
 }) {
   const { d, set } = props;
   const [focus, setFocus] = useState<"note1" | "note2" | null>(null);
+  const [customExpanded, setCustomExpanded] = useState(false);
+  const customValue = (i: number) => d.custom[i] ?? "";
+  const customLabel = (i: number) => props.vault.custom_labels[i] || `Custom${i + 1}`;
+  const filledCustom = [0, 1, 2, 3].filter((i) => customValue(i).trim().length > 0);
+  const setCustom = (i: number, v: string) => {
+    const custom = [...d.custom];
+    while (custom.length < 4) custom.push("");
+    custom[i] = v;
+    set({ custom });
+  };
   const has1 = d.note1.trim().length > 0;
   const has2 = d.note2.trim().length > 0;
   const sizeClass = (which: "note1" | "note2") => {
@@ -256,21 +271,30 @@ function NotesTab(props: {
         onFocus={() => setFocus("note2")}
         onBlur={blur("note2")}
       />
-      <div className="grid2 notes-custom">
-        {[0, 1, 2, 3].map((i) => (
-          <Field
-            key={i}
-            label={props.vault.custom_labels[i] || `Custom${i + 1}`}
-            value={d.custom[i] ?? ""}
-            onChange={(v) => {
-              const custom = [...d.custom];
-              while (custom.length < 4) custom.push("");
-              custom[i] = v;
-              set({ custom });
-            }}
-          />
-        ))}
-      </div>
+      {customExpanded ? (
+        <div className="grid2 notes-custom">
+          {[0, 1, 2, 3].map((i) => (
+            <Field key={i} label={customLabel(i)} value={customValue(i)} onChange={(v) => setCustom(i, v)} />
+          ))}
+        </div>
+      ) : filledCustom.length > 0 ? (
+        <div className="notes-custom notes-custom-filled">
+          <div className="grid2">
+            {filledCustom.map((i) => (
+              <Field key={i} label={customLabel(i)} value={customValue(i)} onChange={(v) => setCustom(i, v)} />
+            ))}
+          </div>
+          {filledCustom.length < 4 && (
+            <button type="button" className="link notes-custom-toggle" onClick={() => setCustomExpanded(true)}>
+              + Add custom field
+            </button>
+          )}
+        </div>
+      ) : (
+        <button type="button" className="link notes-custom-toggle notes-custom-empty" onClick={() => setCustomExpanded(true)}>
+          + Custom fields
+        </button>
+      )}
       {d.call_log.length > 0 && (
         <div className="notes-call-log">
           <h3>Call log</h3>
