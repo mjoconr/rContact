@@ -418,6 +418,11 @@ npm run tauri ios dev        # simulator or connected iPhone
 npm run tauri ios build      # archive for TestFlight / device
 ```
 
+### Android
+
+Built by GitHub Actions: run the **Release** workflow with **android_only** ticked to get a signed `.aab` for Google Play as a workflow artifact.
+**Details (signing, versionCode, first Play upload): [docs/ANDROID_BUILD.md](docs/ANDROID_BUILD.md).**
+
 Set your Apple Team in Xcode (*Signing & Capabilities*) or via
 `bundle.iOS.developmentTeam` in `tauri.conf.json`. The bundle identifier
 (`io.github.mjoconr.rcontact`) must be one you own — change `identifier` in

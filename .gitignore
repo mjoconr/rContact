@@ -25,6 +25,10 @@ exports/
 # Env / secrets
 .env
 .env.*
+# Android signing (upload keystore, CI-written properties)
+*.jks
+*.keystore
+keystore.properties
 
 # OS / editor
 .DS_Store

@@ -6,7 +6,9 @@ name: Release
 #   * latest.json + signatures for the in-app auto-updater
 #   * standalone rcontact-import binaries + SHA256SUMS.txt
 # It also builds the iPhone/iPad app and uploads it to TestFlight (job
-# ios-testflight; needs the APPLE_IOS_CERTIFICATE* secrets).
+# ios-testflight; needs the APPLE_IOS_CERTIFICATE* secrets) and a signed
+# Android App Bundle (.aab) for Google Play, kept as a workflow artifact (job
+# android; needs the ANDROID_KEYSTORE* secrets, see docs/ANDROID_BUILD.md).
 # The self-hosted sync server is released separately from
 # https://github.com/mjoconr/rVaultSync.
 # The release stays a draft while the jobs upload, and the final "publish" job
@@ -20,11 +22,17 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/update (e.g. v0.2.0)"
-        required: true
+        description: "Release tag to create/update (e.g. v0.2.0). Not needed with ios_only / android_only."
+        required: false
+        default: ""
         type: string
       ios_only:
         description: "Only build the iOS app and upload it to TestFlight (no release, no desktop builds)"
+        required: false
+        default: false
+        type: boolean
+      android_only:
+        description: "Only build the signed Android App Bundle (.aab) as a workflow artifact (no release, no desktop/iOS builds)"
         required: false
         default: false
         type: boolean
@@ -45,7 +53,7 @@ jobs:
   # below all upload into the same release instead of racing to create it.
   create-release:
     name: Create draft release
-    if: ${{ !inputs.ios_only }}
+    if: ${{ !inputs.ios_only && !inputs.android_only }}
     runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.release.outputs.id }}
@@ -55,6 +63,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          [ -n "$RELEASE_TAG" ] || { echo "::error::a release tag is required (or tick ios_only / android_only)"; exit 1; }
           find_id() {
             gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
               --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .id" | head -n1
@@ -197,6 +206,7 @@ jobs:
     # xcode-27 (macOS 27) ships Xcode 27 with the iOS 27 SDK. macos-latest is
     # macOS 26 with Xcode 26, which builds with the iOS 26 SDK and gets
     # Apple's ITMS-90725 warning (from April 2027 the iOS 27 SDK is required).
+    if: ${{ !inputs.android_only }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -512,10 +522,161 @@ jobs:
           if [ -n "$IOS_KEYCHAIN" ]; then security delete-keychain "$IOS_KEYCHAIN" || true; fi
           rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/rcontact-appstore.mobileprovision"
 
+  # Android build -> signed .aab (Google Play) + .apk, uploaded as workflow
+  # artifacts (not release assets). Signed with the Play *upload* key; Google
+  # Play App Signing re-signs the app for distribution. Needs the repository
+  # secrets ANDROID_KEYSTORE_BASE64 (base64 of the upload .jks),
+  # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.
+  # Not part of the publish chain, so it never blocks a desktop release.
+  # Run it alone via "Run workflow" with android_only ticked.
+  # versionCode = run_number * 100 + run_attempt (same scheme as the iOS build
+  # number), so every run and re-run is higher than the last.
+  android:
+    name: Android build (.aab)
+    if: ${{ !inputs.ios_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - name: Check Android signing secrets
+        run: |
+          missing=""
+          for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ -n "${!s}" ] || missing="$missing $s"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::missing repository secret(s):$missing - see docs/ANDROID_BUILD.md"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up the Android SDK + NDK
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "$ANDROID_NDK_LATEST_HOME" ] \
+            || { echo "::error::no Android NDK on this runner"; exit 1; }
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+          # Accept the SDK licences so Gradle can fetch the platform/build-tools it needs.
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/rcontact-app/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: apps/rcontact-app
+        run: npm ci
+
+      - name: Check Cargo.lock is up to date
+        run: cargo fetch --locked
+
+      - name: Set Android versionCode
+        run: |
+          set -euo pipefail
+          VERSION_CODE=$(( ${{ github.run_number }} * 100 + ${{ github.run_attempt }} ))
+          echo "Android versionCode: $VERSION_CODE"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          VERSION_CODE="$VERSION_CODE" node -e '
+            const fs = require("fs");
+            const p = "apps/rcontact-app/src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(p, "utf8"));
+            c.bundle.android = Object.assign({}, c.bundle.android, { versionCode: Number(process.env.VERSION_CODE) });
+            // Updater artifacts are desktop-only and would need the updater signing key.
+            c.bundle.createUpdaterArtifacts = false;
+            fs.writeFileSync(p, JSON.stringify(c, null, 2));
+          '
+
+      # src-tauri/gen/android is generated here (not committed), like gen/apple.
+      - name: Generate the Android project
+        working-directory: apps/rcontact-app
+        run: |
+          set -euo pipefail
+          unset FORCE_COLOR
+          npx tauri android init --ci
+          # Replace Tauri's placeholder launcher icons with the rC icon.
+          npx tauri icon app-icon.png
+          # Hook in the release signing config (reads gen/android/keystore.properties).
+          APP_DIR=src-tauri/gen/android/app
+          cp android/release-signing.gradle "$APP_DIR/release-signing.gradle"
+          printf '\napply(from = "release-signing.gradle")\n' >> "$APP_DIR/build.gradle.kts"
+          grep -E 'minSdk|targetSdk|compileSdk' "$APP_DIR/build.gradle.kts"
+
+      - name: Write the upload keystore
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/upload.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS"
+          chmod 600 "$KS"
+          PROPS=apps/rcontact-app/src-tauri/gen/android/keystore.properties
+          {
+            echo "storeFile=$KS"
+            echo "password=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASSWORD"
+          } > "$PROPS"
+          chmod 600 "$PROPS"
+
+      - name: Build the signed .aab and .apk
+        working-directory: apps/rcontact-app
+        run: |
+          set -euo pipefail
+          unset FORCE_COLOR
+          npx tauri android build --aab --apk --ci
+
+      - name: Verify the signature and collect the outputs
+        run: |
+          set -euo pipefail
+          OUT=apps/rcontact-app/src-tauri/gen/android/app/build/outputs
+          AAB="$(find "$OUT/bundle" -name '*release*.aab' | head -n 1)"
+          APK="$(find "$OUT/apk" -name '*release*.apk' ! -name '*unsigned*' | head -n 1)"
+          [ -n "$AAB" ] || { echo "::error::no release .aab produced"; find "$OUT" -type f; exit 1; }
+          [ -n "$APK" ] || { echo "::error::no signed release .apk produced"; find "$OUT" -type f; exit 1; }
+          jarsigner -verify "$AAB" > /dev/null || { echo "::error::$AAB is not signed"; exit 1; }
+          # Print only the public certificate fingerprint.
+          echo "Upload certificate $(keytool -printcert -jarfile "$AAB" | grep -m1 'SHA256:')"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          "$BT/apksigner" verify "$APK"
+          "$BT/aapt2" dump badging "$APK" | head -n 1
+          VER="$(node -p 'require("./apps/rcontact-app/src-tauri/tauri.conf.json").version')"
+          mkdir -p dist-android
+          cp "$AAB" "dist-android/rContact_${VER}_${VERSION_CODE}.aab"
+          cp "$APK" "dist-android/rContact_${VER}_${VERSION_CODE}_universal.apk"
+          ls -l dist-android
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ github.run_number }}-${{ github.run_attempt }}
+          path: dist-android/*
+          if-no-files-found: error
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks" apps/rcontact-app/src-tauri/gen/android/keystore.properties
+
   # Standalone command-line binaries (no GUI libraries needed).
   cli:
     name: CLI (${{ matrix.target }})
-    if: ${{ !inputs.ios_only }}
+    if: ${{ !inputs.ios_only && !inputs.android_only }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
