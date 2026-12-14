@@ -13,6 +13,7 @@ import {
 } from "./components/Dialogs";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
 import { findVaultFile } from "./vaultMatch";
+import { saveLastVault } from "./lastVault";
 import { RecentlyDeleted } from "./components/RecentlyDeleted";
 import { MoreMenu } from "./components/MoreMenu";
 import { SearchBox } from "./components/SearchBox";
@@ -72,9 +73,13 @@ export default function App() {
   /** Why the vault locked by itself (shown on the lock screen), if it did. */
   const [lockNotice, setLockNotice] = useState("");
 
-  // Remember the open vault so any lock (idle, new day, Lock button) comes back to it.
+  // Remember the open vault so any lock (idle, new day, Lock button) comes back to it, and keep it
+  // (id and path only) for the next launch.
   useEffect(() => {
-    if (vault) setPreselect(vault.path);
+    if (vault) {
+      setPreselect(vault.path);
+      saveLastVault(vault);
+    }
   }, [vault?.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

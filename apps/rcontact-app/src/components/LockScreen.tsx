@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { findVaultFileByPath } from "../vaultMatch";
+import { loadLastVault, pickInitialVault } from "../lastVault";
 import { backend, errorText } from "../api";
 import type { ImportStats, QuickUnlockStatus, VaultFile, VaultInfo } from "../types";
 import { ImportDialog, JoinDialog, NewVaultDialog } from "./Dialogs";
@@ -123,8 +123,8 @@ export function LockScreen(props: {
       .listVaults()
       .then((vs) => {
         setVaults(vs);
-        const wanted = props.preselect ? findVaultFileByPath(vs, props.preselect) : undefined;
-        setPath(wanted?.path ?? vs[0]?.path ?? "");
+        // The vault asked for (after a lock or switch), else the last one opened, else the first.
+        setPath(pickInitialVault(vs, props.preselect, loadLastVault()));
       })
       .catch((e) => setErr(errorText(e)));
   }, [props.preselect]);
