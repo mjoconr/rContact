@@ -124,6 +124,7 @@ table.contacts th.jump-anchor { z-index: 2; }
 .jump-pill.show { opacity: 1; }
 .jump-pill.miss { color: var(--danger); border-color: #e8a29d; }
 .jump-icon { flex: none; opacity: .6; }
+.jump-enter { margin-left: auto; font-size: 0.85em; opacity: .5; }
 .jump-text { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .num { width: 46px; text-align: right; color: var(--muted); }
 tr.selected .num { color: #dfe8ff; }

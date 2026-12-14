@@ -6,8 +6,11 @@ export type JumpField = "company" | "name";
 /** The column a click landed in (decides the field and where the search pill is drawn). */
 export type JumpColumn = "company" | "last" | "first";
 
-/** Type-to-jump idle time: a pause this long starts a fresh search. */
-export const JUMP_RESET_MS = 1000;
+/**
+ * Quick search waits for Enter. After this long without a key press the typed text is
+ * forgotten, so a half-typed search does not sit in the header forever.
+ */
+export const JUMP_IDLE_MS = 10000;
 
 export function fieldForColumn(col: JumpColumn): JumpField {
   return col === "company" ? "company" : "name";
@@ -44,4 +47,18 @@ export function nextJumpBuffer(buffer: string, key: string): string | null {
   if (key === " " && !buffer) return null; // a leading space is not a search
   if (key < " " || key === "\x7f") return null;
   return buffer + key;
+}
+
+/** What a key press does to the quick search. Typing only edits the buffer; Enter commits it. */
+export type JumpKeyAction =
+  | { kind: "buffer"; buffer: string }
+  | { kind: "commit" }
+  | { kind: "cancel" }
+  | { kind: "none" };
+
+export function jumpKeyAction(buffer: string, key: string): JumpKeyAction {
+  if (key === "Enter") return buffer ? { kind: "commit" } : { kind: "none" };
+  if (key === "Escape") return buffer ? { kind: "cancel" } : { kind: "none" };
+  const next = nextJumpBuffer(buffer, key);
+  return next === null ? { kind: "none" } : { kind: "buffer", buffer: next };
 }

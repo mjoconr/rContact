@@ -2,7 +2,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contactMatches, fieldForColumn, findJumpMatch, nextJumpBuffer } from "./listJump.ts";
+import { contactMatches, fieldForColumn, findJumpMatch, jumpKeyAction, nextJumpBuffer } from "./listJump.ts";
 import type { ContactSummary } from "./types";
 
 function mk(company: string, first: string, last: string): ContactSummary {
@@ -94,4 +94,27 @@ test("buffer: keys that are not typing are ignored", () => {
   assert.equal(nextJumpBuffer("", "Escape"), null);
   assert.equal(nextJumpBuffer("", " "), null); // leading space
   assert.equal(nextJumpBuffer("john", " "), "john ");
+});
+
+test("typing only edits the buffer: it never commits", () => {
+  assert.deepEqual(jumpKeyAction("", "r"), { kind: "buffer", buffer: "r" });
+  assert.deepEqual(jumpKeyAction("r", "o"), { kind: "buffer", buffer: "ro" });
+  assert.deepEqual(jumpKeyAction("ro", "Backspace"), { kind: "buffer", buffer: "r" });
+});
+
+test("Enter commits only while there is typed text", () => {
+  assert.deepEqual(jumpKeyAction("ro", "Enter"), { kind: "commit" });
+  assert.deepEqual(jumpKeyAction("", "Enter"), { kind: "none" }); // existing Enter behaviour is kept
+});
+
+test("Escape cancels only while there is typed text", () => {
+  assert.deepEqual(jumpKeyAction("ro", "Escape"), { kind: "cancel" });
+  assert.deepEqual(jumpKeyAction("", "Escape"), { kind: "none" });
+});
+
+test("other keys are left to the list (arrows, Tab) ", () => {
+  assert.deepEqual(jumpKeyAction("ro", "ArrowDown"), { kind: "none" });
+  assert.deepEqual(jumpKeyAction("", "ArrowDown"), { kind: "none" });
+  assert.deepEqual(jumpKeyAction("ro", "Tab"), { kind: "none" });
+  assert.deepEqual(jumpKeyAction("", "Backspace"), { kind: "none" });
 });

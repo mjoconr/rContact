@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { JUMP_RESET_MS, fieldForColumn, findJumpMatch, nextJumpBuffer, type JumpColumn } from "../listJump";
+import { JUMP_IDLE_MS, fieldForColumn, jumpKeyAction, findJumpMatch, type JumpColumn } from "../listJump";
 import type { ContactSummary } from "../types";
 import { MODAL_SELECTOR } from "./SearchBox";
 
@@ -66,8 +66,9 @@ export function ContactTable(props: {
     document.querySelector("table.contacts tr.selected")?.scrollIntoView({ block: "nearest" });
   }, [props.selectedId, firstId]);
 
-  // Type-to-jump: click a row, then type, and the selection jumps to the first row whose company (or first /
-  // last name) starts with the typed text. It never filters the list; the box at the top does that.
+  // Quick search: click a row, type a few letters (shown in the column header pill), then press Enter to
+  // jump to the first row whose company (or first / last name) starts with the typed text. Typing alone
+  // never moves the selection. It never filters the list; the box at the top does that.
   const colRef = useRef<JumpColumn>("company");
   const bufRef = useRef("");
   const timerRef = useRef<number | undefined>(undefined);
@@ -80,7 +81,8 @@ export function ContactTable(props: {
     setJump((j) => (j.show ? { ...j, show: false } : j));
   };
 
-  const typeJump = (next: string) => {
+  // Show the typed text and whether anything would match, without moving the selection.
+  const editJump = (next: string) => {
     window.clearTimeout(timerRef.current);
     bufRef.current = next;
     if (!next) {
@@ -88,11 +90,17 @@ export function ContactTable(props: {
       return;
     }
     const col = colRef.current;
-    const i = findJumpMatch(props.contacts, fieldForColumn(col), next);
+    const miss = findJumpMatch(props.contacts, fieldForColumn(col), next) < 0;
+    setJump({ text: next, miss, col, show: true });
+    timerRef.current = window.setTimeout(endJump, JUMP_IDLE_MS);
+  };
+
+  // Enter: jump to the first match (if there is one), then clear.
+  const commitJump = () => {
+    const typed = bufRef.current;
+    const i = findJumpMatch(props.contacts, fieldForColumn(colRef.current), typed);
+    endJump();
     if (i >= 0 && props.contacts[i].id !== props.selectedId) props.onSelect(props.contacts[i].id);
-    setJump({ text: next, miss: i < 0, col, show: true });
-    // A pause starts a fresh search.
-    timerRef.current = window.setTimeout(endJump, JUMP_RESET_MS);
   };
 
   // Which column was clicked decides what typing matches (the number and key columns keep the last choice).
@@ -104,17 +112,30 @@ export function ContactTable(props: {
   };
 
   // The list is focusable, so clicking a row puts the keyboard on it: ↑ / ↓ / Home / End move the
-  // selection, and typing jumps to the first match. (Typing with focus anywhere else still starts the
+  // selection, and typing builds the quick search. (Typing with focus anywhere else still starts the
   // full search in the box at the top, see SearchBox.)
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget || e.nativeEvent.isComposing || props.contacts.length === 0) return;
     const altGr = typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
     if (!altGr && (e.ctrlKey || e.metaKey || e.altKey)) return;
     if (document.querySelector(MODAL_SELECTOR)) return;
-    const typed = nextJumpBuffer(bufRef.current, e.key);
-    if (typed !== null) {
+    const action = jumpKeyAction(bufRef.current, e.key);
+    if (action.kind === "buffer") {
       e.preventDefault(); // also keeps the window-level type-to-search in SearchBox out of it
-      typeJump(typed);
+      editJump(action.buffer);
+      return;
+    }
+    if (action.kind === "commit") {
+      // Only while text is typed; otherwise Enter keeps whatever it normally does.
+      e.preventDefault();
+      e.stopPropagation();
+      commitJump();
+      return;
+    }
+    if (action.kind === "cancel") {
+      e.preventDefault();
+      e.stopPropagation();
+      endJump();
       return;
     }
     const i = props.contacts.findIndex((c) => c.id === props.selectedId);
@@ -140,6 +161,7 @@ export function ContactTable(props: {
           <span className={`jump-pill${jump.show ? " show" : ""}${jump.miss ? " miss" : ""}`} aria-hidden={!jump.show} role="status">
             <MagnifierIcon />
             <span className="jump-text">{jump.text}</span>
+            {!jump.miss && <span className="jump-enter" title="Press Enter to jump">↵</span>}
           </span>
         )}
       </th>
@@ -147,7 +169,7 @@ export function ContactTable(props: {
   };
 
   return (
-    <div className="table-wrap" id="contact-table" tabIndex={0} onKeyDown={onKeyDown}>
+    <div className="table-wrap" id="contact-table" tabIndex={0} onKeyDown={onKeyDown} onBlur={endJump}>
       <table className="contacts">
         <thead>
           <tr>
