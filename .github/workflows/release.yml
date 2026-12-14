@@ -526,7 +526,8 @@ jobs:
   # artifacts (not release assets). Signed with the Play *upload* key; Google
   # Play App Signing re-signs the app for distribution. Needs the repository
   # secrets ANDROID_KEYSTORE_BASE64 (base64 of the upload .jks),
-  # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.
+  # ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_PASSWORD. The key alias is not
+  # secret (a masked secret "upload" would also blank that word in the logs).
   # Not part of the publish chain, so it never blocks a desktop release.
   # Run it alone via "Run workflow" with android_only ticked.
   # versionCode = run_number * 100 + run_attempt (same scheme as the iOS build
@@ -539,13 +540,13 @@ jobs:
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_ALIAS: upload
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - name: Check Android signing secrets
         run: |
           missing=""
-          for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD; do
             [ -n "${!s}" ] || missing="$missing $s"
           done
           if [ -n "$missing" ]; then

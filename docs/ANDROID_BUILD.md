@@ -52,13 +52,12 @@ itself keeps its Google-held signing key.
 
 The upload key is a PKCS#12 keystore (RSA 4096, alias `upload`) that is kept
 on the maintainer's machine, with its password in the OS keychain. CI gets it
-from four repository secrets:
+from three repository secrets (the alias `upload` is set in the workflow):
 
 | Secret | Value |
 | --- | --- |
 | `ANDROID_KEYSTORE_BASE64` | base64 of the `.jks` keystore file |
 | `ANDROID_KEYSTORE_PASSWORD` | keystore password |
-| `ANDROID_KEY_ALIAS` | `upload` |
 | `ANDROID_KEY_PASSWORD` | key password (same as the keystore password for PKCS#12) |
 
 The job fails straight away if any of them is missing.
@@ -81,7 +80,6 @@ keytool -genkeypair -keystore upload.jks -storetype PKCS12 -alias upload \
 base64 < upload.jks | gh secret set ANDROID_KEYSTORE_BASE64
 printf '%s' "$PASS" | gh secret set ANDROID_KEYSTORE_PASSWORD
 printf '%s' "$PASS" | gh secret set ANDROID_KEY_PASSWORD
-printf 'upload' | gh secret set ANDROID_KEY_ALIAS
 ```
 
 ## First upload to Google Play

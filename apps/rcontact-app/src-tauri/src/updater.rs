@@ -5,7 +5,9 @@
 //! TestFlight / the App Store, so on mobile these commands are harmless no-ops.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::Emitter;
 
 /// Result of [`check_for_update`]. Serialised with camelCase-free, snake_case
 /// keys to match the rest of the UI types.
@@ -51,9 +53,11 @@ pub fn app_version(app: AppHandle) -> String {
 }
 
 /// Event name for install progress (payload: [`UpdateProgress`]).
+#[cfg(any(desktop, test))]
 pub const PROGRESS_EVENT: &str = "update-progress";
 
 /// Progress of [`install_update`], sent to the UI while it downloads.
+#[cfg(any(desktop, test))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UpdateProgress {
     /// `"downloading"` or `"installing"`.
@@ -65,6 +69,7 @@ pub struct UpdateProgress {
 }
 
 /// Percentage downloaded (0-100), or `None` when the total size is unknown.
+#[cfg(any(desktop, test))]
 pub fn percent(downloaded: u64, total: Option<u64>) -> Option<u8> {
     match total {
         Some(t) if t > 0 => Some(((downloaded.min(t) * 100) / t) as u8),
