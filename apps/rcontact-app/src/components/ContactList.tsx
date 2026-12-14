@@ -1,5 +1,7 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { JUMP_RESET_MS, fieldForColumn, findJumpMatch, nextJumpBuffer, type JumpColumn } from "../listJump";
 import type { ContactSummary } from "../types";
+import { MODAL_SELECTOR } from "./SearchBox";
 
 export const LETTERS = ["All", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""), "#"];
 
@@ -35,6 +37,24 @@ function SharedBadge({ c }: { c: ContactSummary }) {
   );
 }
 
+/** Small magnifier for the type-to-jump pill. */
+function MagnifierIcon() {
+  return (
+    <svg className="jump-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true" focusable="false">
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="M15.5 15.5 21 21" />
+    </svg>
+  );
+}
+
+interface JumpState {
+  text: string;
+  miss: boolean;
+  /** The column that was clicked: it decides the matched field and carries the pill. */
+  col: JumpColumn;
+  show: boolean;
+}
+
 export function ContactTable(props: {
   contacts: ContactSummary[];
   selectedId: string | null;
@@ -45,10 +65,58 @@ export function ContactTable(props: {
   useEffect(() => {
     document.querySelector("table.contacts tr.selected")?.scrollIntoView({ block: "nearest" });
   }, [props.selectedId, firstId]);
+
+  // Type-to-jump: click a row, then type, and the selection jumps to the first row whose company (or first /
+  // last name) starts with the typed text. It never filters the list; the box at the top does that.
+  const colRef = useRef<JumpColumn>("company");
+  const bufRef = useRef("");
+  const timerRef = useRef<number | undefined>(undefined);
+  const [jump, setJump] = useState<JumpState>({ text: "", miss: false, col: "company", show: false });
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
+  const endJump = () => {
+    window.clearTimeout(timerRef.current);
+    bufRef.current = "";
+    setJump((j) => (j.show ? { ...j, show: false } : j));
+  };
+
+  const typeJump = (next: string) => {
+    window.clearTimeout(timerRef.current);
+    bufRef.current = next;
+    if (!next) {
+      setJump((j) => ({ ...j, show: false }));
+      return;
+    }
+    const col = colRef.current;
+    const i = findJumpMatch(props.contacts, fieldForColumn(col), next);
+    if (i >= 0 && props.contacts[i].id !== props.selectedId) props.onSelect(props.contacts[i].id);
+    setJump({ text: next, miss: i < 0, col, show: true });
+    // A pause starts a fresh search.
+    timerRef.current = window.setTimeout(endJump, JUMP_RESET_MS);
+  };
+
+  // Which column was clicked decides what typing matches (the number and key columns keep the last choice).
+  const onRowClick = (e: React.MouseEvent, id: string) => {
+    const col = (e.target as HTMLElement).closest("td")?.dataset.col;
+    if (col === "company" || col === "last" || col === "first") colRef.current = col;
+    endJump();
+    props.onSelect(id);
+  };
+
   // The list is focusable, so clicking a row puts the keyboard on it: ↑ / ↓ / Home / End move the
-  // selection, and typing anything starts a search (see SearchBox).
+  // selection, and typing jumps to the first match. (Typing with focus anywhere else still starts the
+  // full search in the box at the top, see SearchBox.)
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey || props.contacts.length === 0) return;
+    if (e.target !== e.currentTarget || e.nativeEvent.isComposing || props.contacts.length === 0) return;
+    const altGr = typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
+    if (!altGr && (e.ctrlKey || e.metaKey || e.altKey)) return;
+    if (document.querySelector(MODAL_SELECTOR)) return;
+    const typed = nextJumpBuffer(bufRef.current, e.key);
+    if (typed !== null) {
+      e.preventDefault(); // also keeps the window-level type-to-search in SearchBox out of it
+      typeJump(typed);
+      return;
+    }
     const i = props.contacts.findIndex((c) => c.id === props.selectedId);
     let j: number;
     if (e.key === "ArrowDown") j = Math.min(props.contacts.length - 1, i + 1);
@@ -57,17 +125,36 @@ export function ContactTable(props: {
     else if (e.key === "End") j = props.contacts.length - 1;
     else return;
     e.preventDefault();
+    endJump();
     if (j !== i) props.onSelect(props.contacts[j].id);
   };
+
+  const field = fieldForColumn(jump.col);
+  const th = (col: JumpColumn, label: string) => {
+    const target = jump.show && fieldForColumn(col) === field;
+    const hasPill = jump.col === col && jump.text !== "";
+    return (
+      <th className={`${target ? "jump-target" : ""}${hasPill ? " jump-anchor" : ""}`}>
+        {label}
+        {hasPill && (
+          <span className={`jump-pill${jump.show ? " show" : ""}${jump.miss ? " miss" : ""}`} aria-hidden={!jump.show} role="status">
+            <MagnifierIcon />
+            <span className="jump-text">{jump.text}</span>
+          </span>
+        )}
+      </th>
+    );
+  };
+
   return (
     <div className="table-wrap" id="contact-table" tabIndex={0} onKeyDown={onKeyDown}>
       <table className="contacts">
         <thead>
           <tr>
             <th className="num">#</th>
-            <th>Company</th>
-            <th>Last</th>
-            <th>First</th>
+            {th("company", "Company")}
+            {th("last", "Last")}
+            {th("first", "First")}
             <th className="badge-col" aria-label="Logins" />
           </tr>
         </thead>
@@ -76,16 +163,16 @@ export function ContactTable(props: {
             <tr
               key={c.id}
               className={`${i % 2 ? "odd" : "even"} ${props.selectedId === c.id ? "selected" : ""}`}
-              onClick={() => props.onSelect(c.id)}
+              onClick={(e) => onRowClick(e, c.id)}
               title={c.snippet ?? undefined}
             >
               <td className="num">{c.row_num ?? i + 1}</td>
-              <td>
+              <td data-col="company">
                 {c.company}
                 {c.is_conflict_copy && <span className="tag">conflict copy</span>}
               </td>
-              <td>{c.last_name}</td>
-              <td>
+              <td data-col="last">{c.last_name}</td>
+              <td data-col="first">
                 {c.first_name}
                 <SharedBadge c={c} />
               </td>

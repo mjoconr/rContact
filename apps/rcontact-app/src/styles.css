@@ -114,6 +114,17 @@ table.contacts tr.odd td { background: var(--row-white); }
 table.contacts tr { cursor: pointer; }
 table.contacts tr:hover td { background: #fff3a8; }
 table.contacts tr.selected td { background: var(--select); color: #fff; }
+/* keep a row that is scrolled into view clear of the sticky header */
+table.contacts tbody tr { scroll-margin-top: 32px; }
+/* type-to-jump: tint the matched column header(s) and overlay a small white pill with the typed text */
+table.contacts th { transition: background-color .25s ease; }
+table.contacts th.jump-target { background: #dde8fb; }
+table.contacts th.jump-anchor { z-index: 2; }
+.jump-pill { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); box-sizing: border-box; display: flex; align-items: center; gap: 5px; min-width: calc(100% - 8px); max-width: 240px; padding: 1px 9px; background: #fff; color: var(--text); border: 1px solid #9cc0ff; border-radius: 999px; box-shadow: 0 1px 4px rgba(0,0,0,.18); font-weight: 500; opacity: 0; pointer-events: none; transition: opacity .3s ease, color .15s ease; }
+.jump-pill.show { opacity: 1; }
+.jump-pill.miss { color: var(--danger); border-color: #e8a29d; }
+.jump-icon { flex: none; opacity: .6; }
+.jump-text { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .num { width: 46px; text-align: right; color: var(--muted); }
 tr.selected .num { color: #dfe8ff; }
 .badge-col { width: 30px; text-align: center; }

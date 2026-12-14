@@ -3,7 +3,7 @@ import { backend, errorText } from "../api";
 import type { VoiceEvent } from "../types";
 
 /** Anything that means a dialog / popup owns the keyboard (Modal, confirm + update dialogs, QR scanner, menus). */
-const MODAL_SELECTOR = ".modal-backdrop, .sheet-overlay, .scan-overlay, .more-popover, [role=dialog], [role=alertdialog], [aria-modal=true]";
+export const MODAL_SELECTOR = ".modal-backdrop, .sheet-overlay, .scan-overlay, .more-popover, [role=dialog], [role=alertdialog], [aria-modal=true]";
 
 const PERMISSION_HINT = "Enable Microphone & Speech Recognition for rContact in iOS Settings.";
 
