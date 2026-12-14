@@ -71,7 +71,7 @@ fn crud_and_persistence() {
     assert_eq!(got.phone, "08 0000 1111");
     assert_eq!(got.credentials[0].password, "VeryHiddenPass#9");
     assert_eq!(got.note1, sample().note1);
-    assert_eq!(v.search("", Some("O")).len(), 1);
+    assert_eq!(v.search("", Some("F")).len(), 1); // letter follows the company (Fabrikam)
 }
 
 #[test]

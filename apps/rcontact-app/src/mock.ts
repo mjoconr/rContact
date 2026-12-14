@@ -125,8 +125,20 @@ export function mockScan(c: Contact): NoteScan {
   return { flagged: suggestions.length > 0, suggestions, already_moved };
 }
 
+/** Company (ignoring case), or the last name, else the first name, when there is no company. */
 function sortKey(c: Contact): string {
-  return (c.last_name || c.company || c.first_name).trim().toLowerCase();
+  return (c.company.trim() || c.last_name.trim() || c.first_name.trim()).toLowerCase();
+}
+
+/** Same order as the app: sort key, then last name, first name (ignoring case), then id. */
+function compareContacts(a: Contact, b: Contact): number {
+  const ci = (s: string) => s.trim().toLowerCase();
+  return (
+    sortKey(a).localeCompare(sortKey(b)) ||
+    ci(a.last_name).localeCompare(ci(b.last_name)) ||
+    ci(a.first_name).localeCompare(ci(b.first_name)) ||
+    a.id.localeCompare(b.id)
+  );
 }
 
 function summary(c: Contact): ContactSummary {
@@ -312,7 +324,7 @@ export function createMockBackend(): Backend {
         .filter((c) => !c.deleted_at)
         .filter((c) => !letter || letter === "All" || summary(c).letter === letter)
         .filter((c) => terms.every((t) => haystack(c).includes(t)))
-        .sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
+        .sort(compareContacts)
         .map(summary);
       return delay(out);
     },

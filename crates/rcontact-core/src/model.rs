@@ -302,9 +302,10 @@ impl Contact {
         }
     }
 
-    /// The key used for A–Z filtering & sorting (last name, else company, else first).
+    /// The key used for A–Z filtering & sorting: the company name (ignoring case),
+    /// or, when the contact has no company, the last name, else the first name.
     pub fn sort_key(&self) -> String {
-        for s in [&self.last_name, &self.company, &self.first_name] {
+        for s in [&self.company, &self.last_name, &self.first_name] {
             let t = s.trim();
             if !t.is_empty() {
                 return t.to_lowercase();

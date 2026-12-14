@@ -226,13 +226,12 @@ impl SearchIndex {
             s.snippet = snip;
             hits.push((&e.sort_key, s));
         }
+        // Company (or last name when there is no company), then last name, first name, id.
+        let ci = |s: &str| s.trim().to_lowercase();
         hits.sort_by(|a, b| {
             a.0.cmp(b.0)
-                .then_with(|| {
-                    a.1.first_name
-                        .to_lowercase()
-                        .cmp(&b.1.first_name.to_lowercase())
-                })
+                .then_with(|| ci(&a.1.last_name).cmp(&ci(&b.1.last_name)))
+                .then_with(|| ci(&a.1.first_name).cmp(&ci(&b.1.first_name)))
                 .then_with(|| a.1.id.cmp(&b.1.id))
         });
         hits.into_iter().map(|(_, s)| s).collect()
@@ -276,15 +275,54 @@ mod tests {
         let idx = index();
         assert_eq!(idx.search("", None).len(), 4);
         assert_eq!(idx.search("", Some("All")).len(), 4);
+        // A holds Adams and Acme.
         let a = idx.search("", Some("a"));
-        assert_eq!(a.len(), 1);
-        assert_eq!(a[0].last_name, "Adams");
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].company, "Acme");
+        assert_eq!(a[1].last_name, "Adams");
         assert_eq!(idx.search("", Some("B"))[0].company, "Bunnings");
         assert_eq!(idx.search("", Some("#"))[0].company, "3M Australia");
         assert!(idx.search("", Some("Q")).is_empty());
         // sorted
         let all: Vec<_> = idx.search("", None).into_iter().map(|s| s.letter).collect();
-        assert_eq!(all, vec!["#", "A", "B", "Z"]);
+        assert_eq!(all, vec!["#", "A", "A", "B"]);
+    }
+
+    #[test]
+    fn sorted_by_company_ignoring_case() {
+        let mut idx = SearchIndex::new();
+        let add = |idx: &mut SearchIndex, first: &str, last: &str, company: &str| {
+            let x = c(first, last, company);
+            idx.upsert(&x);
+            x.id
+        };
+        add(&mut idx, "Ann", "Young", "zeta Ltd");
+        add(&mut idx, "Bob", "Adams", "Beta Co");
+        add(&mut idx, "Cy", "Zane", "  alpha");
+        add(&mut idx, "Di", "Baker", "ALPHA");
+        add(&mut idx, "Ed", "Clark", "alpha");
+        add(&mut idx, "Fay", "Green", ""); // no company: sorted by last name
+        add(&mut idx, "Gus", "", ""); // neither: sorted by first name
+        let all = idx.search("", None);
+        let order: Vec<String> = all
+            .iter()
+            .map(|s| format!("{}|{}|{}", s.company.trim(), s.last_name, s.first_name))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                "ALPHA|Baker|Di",
+                "alpha|Clark|Ed",
+                "alpha|Zane|Cy",
+                "Beta Co|Adams|Bob",
+                "|Green|Fay",
+                "||Gus",
+                "zeta Ltd|Young|Ann",
+            ]
+        );
+        // A-Z letters follow the same key.
+        let letters: Vec<_> = all.iter().map(|s| s.letter.clone()).collect();
+        assert_eq!(letters, vec!["A", "A", "A", "B", "G", "G", "Z"]);
     }
 
     #[test]
@@ -294,8 +332,9 @@ mod tests {
         assert_eq!(idx.search("rowan adams", None).len(), 1);
         assert_eq!(idx.search("bunnings ron@example", None).len(), 1);
         assert!(idx.search("nomatch", None).is_empty());
-        assert_eq!(idx.search("zulu", Some("Z")).len(), 1);
-        assert!(idx.search("zulu", Some("A")).is_empty());
+        // Letters follow the company: "Zed Zulu" of Acme is under A.
+        assert_eq!(idx.search("zulu", Some("A")).len(), 1);
+        assert!(idx.search("zulu", Some("Z")).is_empty());
     }
 
     #[test]
