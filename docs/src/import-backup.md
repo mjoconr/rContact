@@ -4,7 +4,7 @@
 
 rContact imports METZ Phones Pro v8.00 `.MDB` files. The import runs on your computer, never changes your original file, and needs no extra software. Close METZ Phones Pro first.
 
-1. On the unlock screen, click **Import a .MDB database…**, or, with a vault open, **Settings → Import .MDB database…**.
+1. On the unlock screen, click **Import a .MDB database…**, or, with a vault open, **Settings → Backup & Import → Import .MDB database…**.
 2. Choose your `.MDB` file, name the new vault and choose a master password.
 3. rContact shows a summary of what was imported. Each `.MDB` becomes its own vault.
 
@@ -26,14 +26,18 @@ Other options: `--csv-dir DIR` imports an already exported folder of CSV files, 
 
 ## Encrypted backup
 
-**Settings → 💾 Export Encrypted Backup** saves a copy of the encrypted vault file wherever you choose, such as a USB stick. It opens with the same master password.
+**Settings → Backup & Import → 💾 Export Encrypted Backup** saves a copy of the encrypted vault file wherever you choose, such as a USB stick. It opens with the same master password.
 
 You can also copy the vault files from the [vault folder](install.md#where-your-vaults-live).
 
 ## Emergency Sheet
 
-**Settings → 🖨 Print Emergency Sheet** prints a page with the vault name, Vault ID, sync server, recovery steps and blank lines to **write the master password by hand**. It never prints the password or any vault contents.
+**Settings → Backup & Import → 🖨 Print Emergency Sheet** prints a page with the vault name, Vault ID, sync server, recovery steps and blank lines to **write the master password by hand**. It never prints the password or any vault contents.
 
 ## Export
 
 Apart from the encrypted backup, rContact has no export to other formats such as CSV or vCard.
+
+## Opening a backup or a vault from elsewhere (desktop)
+
+Pick **📂 Open Existing Vault…** in the vault menu (or **Open an existing vault file…** on the unlock screen) and choose the `.vault` file. It is added to your vault list where it is, without being copied, and opens with its own master password. If the same vault is already in the list, rContact says so instead of adding it twice.

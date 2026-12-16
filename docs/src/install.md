@@ -27,7 +27,7 @@ An Android build exists and is produced by the project's release workflow as a s
 
 ## Automatic updates (desktop)
 
-On desktop, rContact quietly checks GitHub Releases shortly after it starts. When a newer version exists, a notice **"rContact vX.Y.Z is available"** appears with **Update & Restart** and **Dismiss** buttons. You can also use **Settings → Check for Updates** at any time. Updates are checked against a signature before they are installed. If you are offline, the check does nothing.
+On desktop, rContact quietly checks GitHub Releases shortly after it starts. When a newer version exists, a notice **"rContact vX.Y.Z is available"** appears with **Update & Restart** and **Dismiss** buttons. You can also use **Settings → About → Check for Updates** at any time. Updates are checked against a signature before they are installed. If you are offline, the check does nothing.
 
 ## Where your vaults live
 

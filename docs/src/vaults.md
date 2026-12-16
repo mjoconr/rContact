@@ -10,35 +10,50 @@ When rContact starts, or after the vault locks, you see the unlock screen. It ha
 - A **Master password** box and an unlock button.
 - **Quick Unlock** or **Unlock with PIN**, if you have turned those on for this vault on this device.
 - **+ New Vault**, **Connect to Existing Vault (QR / Setup Code)**, and on desktop **Import a .MDB database…**.
+- On desktop **Open an existing vault file…**, and **Manage vaults…** once you have a vault.
 
 Type the master password and press **Enter** or the unlock button.
 
 ## Creating a vault
 
-1. On the unlock screen press **+ New Vault** (or **+ New Vault** in the top bar once a vault is open).
+1. On the unlock screen press **+ New Vault** (or pick **＋ New Vault…** in the vault menu in the top bar once a vault is open).
 2. Give the vault a name, for example "Family Phone Book".
 3. Choose a master password of at least 8 characters and type it again. A phrase you will remember works well, for example three random words plus a number.
 4. Press **Create Vault**.
 
 ## The last vault you opened
 
-rContact remembers which vault you opened last and selects it by default on the unlock screen, both when the app starts and after locking. If that vault no longer exists, the first vault in the list is selected instead. Only the vault's id and location are remembered, never a password.
+rContact remembers which vault you opened last and selects it by default on the unlock screen, both when the app starts and after locking. If that vault was deleted or removed from the list, the vault you opened before it (or the first vault in the list) is selected instead. Only the vault's id, name and location are remembered, never a password.
 
 ## Switching vaults
 
-Use the vault menu in the top bar to pick another vault. Switching **locks** the current vault and takes you to the unlock screen with the vault you picked already selected. Enter its master password to open it.
+The vault menu in the top bar lists your vaults (the open one is ticked), then:
+
+- **＋ New Vault…** creates a new vault.
+- **📂 Open Existing Vault…** (desktop only) adds a `.vault` file from anywhere on your computer, such as a backup or a vault on another drive, and switches to it.
+- **Manage Vaults…** opens the vault list described below.
+
+Picking another vault **locks** the current vault and takes you to the unlock screen with the vault you picked already selected. Enter its master password to open it.
+
+## Managing vaults
+
+**Manage Vaults** is in the vault menu, on the unlock screen (**Manage vaults…**) and in **Settings → Vaults**. For each vault it shows the name, where the file is and when it was last opened on this device, with these buttons:
+
+- **Switch** (or **Select** on the unlock screen) opens that vault.
+- **Rename** changes the name. Renaming the **open** vault changes the vault's own name, and the new name syncs to your other devices. Renaming any other vault only changes the name shown on this device.
+- **Remove…** takes the vault off the list. **The file is not deleted.** A vault in rContact's own folder moves to **Removed from the list**, where **Show Again** brings it back. A vault added from elsewhere is simply forgotten; add it again with **Open Existing Vault…**.
 
 ## Locking
 
 - Press the **lock** button in the top bar to lock the vault now.
-- By default a vault unlocks once per app launch and locks when a new local calendar day starts. You can instead have it lock after 1–240 minutes of inactivity: **Settings → Vault lock & saved passwords**.
+- By default a vault unlocks once per app launch and locks when a new local calendar day starts. You can instead have it lock after 1–240 minutes of inactivity: **Settings → General → Vault lock & saved passwords**.
 - After locking you come back to the same vault on the unlock screen.
 
 While locked, nothing in the vault can be read.
 
 ## Quick Unlock and the app PIN (optional)
 
-Both are off by default and set per vault, per device, in **Settings** (**Security — Face ID & PIN** on iPhone).
+Both are off by default and set per vault, per device, in **Settings → Security**.
 
 - **Quick Unlock** keeps the vault's key in your device's secure storage (such as the macOS Keychain, Windows Credential Manager or the iPhone Keychain), so the unlock screen offers a **Quick Unlock** button. On iPhone it asks for Face ID or the device passcode first. The master password always still works.
 - **App PIN** is an optional 4–12 digit PIN just for rContact. Five wrong PINs remove it, and the master password is then needed.
@@ -47,8 +62,8 @@ Changing the master password turns off Quick Unlock and the PIN on that device. 
 
 ## Changing the master password
 
-**Settings → Change master password**: enter the current password, then the new one twice.
+**Settings → Security → Change master password**: enter the current password, then the new one twice.
 
 ## Deleting a vault from this device
 
-**Settings → Delete Vault from This Device…** removes the vault file from this device.
+**Settings → Vaults → Delete Vault from This Device…** removes the open vault's file from this device, together with its Quick Unlock and PIN. You are asked to confirm three times, including your master password. If the vault is synced, the copy on the server and on your other devices is not touched. To only hide a vault without deleting anything, use **Remove…** in Manage Vaults instead.
