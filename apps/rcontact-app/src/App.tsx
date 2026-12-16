@@ -12,8 +12,8 @@ import {
   MoveDialog,
 } from "./components/Dialogs";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
-import { findVaultFile } from "./vaultMatch";
-import { saveLastVault } from "./lastVault";
+import { Modal } from "./components/Modal";
+import { openExistingVault, useKnownVaults, VaultManager, VaultSwitcher } from "./components/Vaults";
 import { RecentlyDeleted } from "./components/RecentlyDeleted";
 import { MoreMenu } from "./components/MoreMenu";
 import { SearchBox } from "./components/SearchBox";
@@ -21,7 +21,7 @@ import { SyncButton, type SyncButtonState } from "./components/SyncButton";
 import { syncRejectedText, VaultWarnings } from "./components/VaultWarnings";
 import { LockScreen } from "./components/LockScreen";
 import { UpdateDialog, useUpdater, type Updater } from "./components/UpdateDialog";
-import { useDailyLock, useIdleTimer, useIsMobile } from "./hooks";
+import { useDailyLock, useIdleTimer, useIsMobile, useIsMobileApp } from "./hooks";
 import { SecretAuthPrompt } from "./secretAuth";
 import type {
   Contact,
@@ -31,7 +31,6 @@ import type {
   NoteScan,
   LockSettings,
   RemoteUpdate,
-  VaultFile,
   VaultInfo,
 } from "./types";
 import { DEFAULT_LOCK_SETTINGS, newContact, TRASH_RETENTION_DAYS } from "./types";
@@ -73,13 +72,10 @@ export default function App() {
   /** Why the vault locked by itself (shown on the lock screen), if it did. */
   const [lockNotice, setLockNotice] = useState("");
 
-  // Remember the open vault so any lock (idle, new day, Lock button) comes back to it, and keep it
-  // (id and path only) for the next launch.
+  // Come back to the open vault after any lock (idle, new day, Lock button). The vault list
+  // file (Rust side) remembers it for the next launch.
   useEffect(() => {
-    if (vault) {
-      setPreselect(vault.path);
-      saveLastVault(vault);
-    }
+    if (vault) setPreselect(vault.path);
   }, [vault?.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -173,7 +169,9 @@ function MainWindow(props: {
 }) {
   const { vault } = props;
   const mobile = useIsMobile();
-  const [vaultFiles, setVaultFiles] = useState<VaultFile[]>([]);
+  /** iPhone / iPad / Android app (not just a narrow window): no Open Existing Vault there. */
+  const mobileApp = useIsMobileApp();
+  const { known: knownVaults, reload: reloadVaults } = useKnownVaults();
   const [query, setQuery] = useState("");
   const [letter, setLetter] = useState("All");
   const [list, setList] = useState<ContactSummary[]>([]);
@@ -199,7 +197,7 @@ function MainWindow(props: {
     setSyncRejected(vault.sync_rejected ?? 0);
   }, [vault.path, vault.sync_rejected]);
   const [, setNowTick] = useState(0);
-  const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | "trash" | null>(null);
+  const [dialog, setDialog] = useState<"new" | "import" | "settings" | "share" | "sheet" | "trash" | "manage" | null>(null);
   // Which Settings tab opens first; sync entry points land on Sync, as they did when Sync was at the top.
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const toastTimer = useRef<number>(0);
@@ -266,8 +264,8 @@ function MainWindow(props: {
   }, [refreshList]);
 
   useEffect(() => {
-    backend.listVaults().then(setVaultFiles).catch(() => {});
-  }, [vault.path, vault.vault_id, vault.name]);
+    void reloadVaults();
+  }, [vault.path, vault.vault_id, vault.name, reloadVaults]);
 
   // Ask before throwing away unsaved edits. If nothing changed, run `action`
   // straight away; otherwise show the in-app "Discard changes?" dialog.
@@ -623,15 +621,41 @@ function MainWindow(props: {
             ? "Sync now"
             : `Sync now (${syncText.charAt(0).toLowerCase()}${syncText.slice(1)})`;
 
-  // The list entry that is the open vault. The select value must equal one of its
-  // option values, or the browser shows the first option whatever is open.
-  const currentFile = findVaultFile(vaultFiles, vault);
-  const selectValue = currentFile?.path ?? vault.path;
-
+  // Switching always locks the open vault and asks for the chosen one (lock-on-switch).
   const switchVault = (path: string) => {
-    if (path === selectValue) return;
+    if (path === vault.path) return;
     confirmDiscard(() => props.onLock(path));
   };
+  const startNewVault = () => confirmDiscard(() => setDialog("new"));
+  /** Computer only: add a .vault file from anywhere on disk, then switch to it. */
+  const openExisting = async () => {
+    try {
+      const added = await openExistingVault();
+      if (!added) return;
+      await reloadVaults();
+      if (added.vault_id && added.vault_id === vault.vault_id) return notify("That vault is already open.");
+      setDialog(null);
+      switchVault(added.path);
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+  const openExistingAction = mobileApp ? undefined : () => void openExisting();
+  const vaultManager = (
+    <VaultManager
+      known={knownVaults}
+      reload={reloadVaults}
+      openPath={vault.path}
+      openVaultId={vault.vault_id}
+      onSwitch={(p) => {
+        setDialog(null);
+        switchVault(p);
+      }}
+      onRenamedOpen={(v) => props.setVault(v)}
+      onNew={startNewVault}
+      onOpenExisting={openExistingAction}
+    />
+  );
 
   // On a phone the search box only belongs to the contact list; inside a contact it just eats height.
   const hideSearch = mobile && !!draft && mobileView === "detail";
@@ -641,19 +665,14 @@ function MainWindow(props: {
     <header className="topbar">
       <div className="tb-group">
         <span className="app-mark" title="rContact">☎</span>
-        <select className="vault-select" value={selectValue} onChange={(e) => switchVault(e.target.value)} aria-label="Vault">
-          {!currentFile && <option value={vault.path}>{vault.name}</option>}
-          {vaultFiles.map((v) => (
-            <option key={v.path} value={v.path}>
-              {v === currentFile ? vault.name : v.label}
-            </option>
-          ))}
-        </select>
-        {!mobile && (
-          <>
-            <button onClick={() => setDialog("new")}>+ New Vault</button>
-          </>
-        )}
+        <VaultSwitcher
+          current={vault}
+          vaults={knownVaults?.vaults ?? []}
+          onSwitch={switchVault}
+          onNew={startNewVault}
+          onOpenExisting={openExistingAction}
+          onManage={() => setDialog("manage")}
+        />
       </div>
       {!hideSearch && (
         <SearchBox value={query} onChange={setQuery} onEnter={mobile ? undefined : () => void jumpToFirstMatch()} />
@@ -810,6 +829,11 @@ function MainWindow(props: {
           }}
         />
       )}
+      {dialog === "manage" && (
+        <Modal title="Manage Vaults" onClose={() => setDialog(null)} wide>
+          {vaultManager}
+        </Modal>
+      )}
       {dialog === "import" && (
         <ImportDialog
           onClose={() => setDialog(null)}
@@ -828,6 +852,7 @@ function MainWindow(props: {
           onImport={() => setDialog("import")}
           onEmergencySheet={() => setDialog("sheet")}
           notify={notify}
+          vaultsPane={vaultManager}
           onVaultDeleted={() => {
             setDialog(null);
             props.onVaultDeleted();

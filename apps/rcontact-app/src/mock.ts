@@ -266,6 +266,21 @@ export function createMockBackend(): Backend {
   addVault("Home Contacts (demo)", DEMO_PASSWORD, demoContacts());
   addVault("Office Contacts (demo)", DEMO_PASSWORD, demoContacts().slice(2));
   let open: string | null = null;
+  // Browser preview only: names set on this device, removed vaults and the last opened vault.
+  const labels = new Map<string, string>();
+  const hidden = new Set<string>();
+  let lastPath: string | null = null;
+  const openedAt = new Map<string, number>();
+  const fileOf = (v: MockVault): VaultFile => ({
+    path: v.info.path,
+    file_name: v.info.path.split("/").pop()!,
+    label: labels.get(v.info.path) ?? v.info.name,
+    vault_id: v.info.vault_id,
+    last_opened: openedAt.get(v.info.path) ?? null,
+    external: false,
+    hidden: hidden.has(v.info.path),
+  });
+  const sortedFiles = () => [...vaults.values()].map(fileOf).sort((a, b) => a.label.localeCompare(b.label));
   let lockSettings: LockSettings = { ...DEFAULT_LOCK_SETTINGS };
   const cur = () => {
     if (!open) throw "Vault is locked";
@@ -276,11 +291,45 @@ export function createMockBackend(): Backend {
 
   return {
     isMock: true,
-    listVaults: async () =>
-      delay([...vaults.values()].map<VaultFile>((v) => ({ path: v.info.path, file_name: v.info.path.split("/").pop()!, label: v.info.name, vault_id: v.info.vault_id }))),
+    listVaults: async () => delay(sortedFiles().filter((f) => !f.hidden)),
+    knownVaults: async () => {
+      const all = sortedFiles();
+      const visible = all.filter((f) => !f.hidden);
+      const last = open ?? (visible.some((f) => f.path === lastPath) ? lastPath : (visible[0]?.path ?? null));
+      return delay({ vaults: all, last_path: last, open_path: open, folder: "/demo" });
+    },
+    adoptLegacyLastVault: async () => delay(lastPath),
+    pickVaultFile: async () => null,
+    addExistingVault: async () => {
+      throw "Opening vault files needs the desktop app.";
+    },
+    renameKnownVault: async (path, label) => {
+      const name = label.trim();
+      if (path === open) {
+        if (!name) throw "Please give the vault a name.";
+        const v = cur();
+        v.info.name = name;
+        labels.delete(path);
+        return delay(clone(v.info));
+      }
+      if (name) labels.set(path, name);
+      else labels.delete(path);
+      return delay(null);
+    },
+    forgetVault: async (path) => {
+      if (path === open) throw "That vault is open — switch to another vault (or lock) first.";
+      hidden.add(path);
+      if (lastPath === path) lastPath = null;
+      await delay(null);
+    },
+    restoreVault: async (path) => {
+      hidden.delete(path);
+      await delay(null);
+    },
     createVault: async (name, password) => {
       const info = addVault(name, password, []);
       open = info.path;
+      lastPath = open;
       return delay(info);
     },
     openVault: async (path, password) => {
@@ -291,6 +340,9 @@ export function createMockBackend(): Backend {
         throw "Wrong password — please try again (demo password is \"demo\")";
       }
       open = path;
+      lastPath = path;
+      openedAt.set(path, Date.now());
+      hidden.delete(path);
       recount(v);
       return delay(clone(v.info));
     },
@@ -425,8 +477,8 @@ export function createMockBackend(): Backend {
     shareTargets: async () =>
       delay(
         [...vaults.values()]
-          .filter((v) => v.info.path !== open)
-          .map((v) => ({ vault_id: v.info.vault_id, path: v.info.path, label: v.info.name, needs_password: true })),
+          .filter((v) => v.info.path !== open && !hidden.has(v.info.path))
+          .map((v) => ({ vault_id: v.info.vault_id, path: v.info.path, label: labels.get(v.info.path) ?? v.info.name, needs_password: true })),
       ),
     shareContact: async (id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy) => {
       const src = cur().contacts.get(id);

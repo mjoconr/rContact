@@ -6,6 +6,7 @@ import type {
   ContactSummary,
   CredentialSuggestion,
   ImportOutcome,
+  KnownVaults,
   NoteScan,
   SyncConfigView,
   PairingPreview,
@@ -32,7 +33,22 @@ import { createMockBackend } from "./mock";
 
 export interface Backend {
   readonly isMock: boolean;
+  /** The vault list (without vaults removed from it), sorted by name. */
   listVaults(): Promise<VaultFile[]>;
+  /** Every vault, including removed ones, plus which one to select first. */
+  knownVaults(): Promise<KnownVaults>;
+  /** One-time hand-over of the last-opened vault remembered by rContact 1.0.5. Returns the vault to select first. */
+  adoptLegacyLastVault(path: string, vaultId: string | null): Promise<string | null>;
+  /** Computer only: show a file picker for a .vault file (null when cancelled). */
+  pickVaultFile(): Promise<string | null>;
+  /** Computer only: add a .vault file from anywhere on disk to the list. */
+  addExistingVault(path: string): Promise<VaultFile>;
+  /** Rename a vault: the open one for real (syncs), any other only on this device. Returns the open vault's new info. */
+  renameKnownVault(path: string, label: string): Promise<VaultInfo | null>;
+  /** Remove a vault from the list. The file is never deleted. */
+  forgetVault(path: string): Promise<void>;
+  /** Show a removed vault again. */
+  restoreVault(path: string): Promise<void>;
   createVault(name: string, password: string): Promise<VaultInfo>;
   openVault(path: string, password: string): Promise<VaultInfo>;
   lockVault(): Promise<void>;
@@ -173,6 +189,22 @@ function createTauriBackend(): Backend {
   return {
     isMock: false,
     listVaults: () => call("list_vaults"),
+    knownVaults: () => call("known_vaults"),
+    adoptLegacyLastVault: (path, vaultId) => call("adopt_legacy_last_vault", { path, vaultId }),
+    pickVaultFile: async () => {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const picked = await open({
+        multiple: false,
+        directory: false,
+        title: "Open an existing rContact vault",
+        filters: [{ name: "rContact vault", extensions: ["vault"] }],
+      });
+      return typeof picked === "string" ? picked : null;
+    },
+    addExistingVault: (path) => call("add_existing_vault", { path }),
+    renameKnownVault: (path, label) => call("rename_known_vault", { path, label }),
+    forgetVault: (path) => call("forget_vault", { path }),
+    restoreVault: (path) => call("restore_vault", { path }),
     createVault: (name, password) => call("create_vault", { name, password }),
     openVault: (path, password) => call("open_vault", { path, password }),
     lockVault: () => call("lock_vault"),

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { backend, errorText } from "../api";
 import type {
   Contact,
@@ -340,7 +340,7 @@ function InviteCard(props: { onApplied: (o: InviteOutcome) => void }) {
   );
 }
 
-export type SettingsTab = "general" | "sync" | "security" | "backup" | "about";
+export type SettingsTab = "general" | "security" | "sync" | "backup" | "vaults" | "about";
 
 export function SettingsDialog(props: {
   vault: VaultInfo;
@@ -357,6 +357,8 @@ export function SettingsDialog(props: {
   notify: (msg: string) => void;
   /** The open vault was deleted from this device: go back to the lock screen. */
   onVaultDeleted: (name: string) => void;
+  /** The Vaults tab: the Manage Vaults list (switch / rename / remove, new / open existing). */
+  vaultsPane?: ReactNode;
   /** Tab shown first (e.g. "sync" when opened from the top-bar sync icon). Defaults to General. */
   initialTab?: SettingsTab;
 }) {
@@ -545,9 +547,10 @@ export function SettingsDialog(props: {
   const [tab, setTab] = useState<SettingsTab>(props.initialTab ?? "general");
   const tabs: [SettingsTab, string][] = [
     ["general", "General"],
-    ["sync", "Sync"],
     ["security", "Security"],
+    ["sync", "Sync"],
     ["backup", mobileApp ? "Backup" : "Backup & Import"],
+    ["vaults", "Vaults"],
     ["about", "About"],
   ];
   // Left/Right/Home/End move between tabs, like a standard tab list.
@@ -819,17 +822,6 @@ export function SettingsDialog(props: {
               {pinMsg && <p className={pinMsg.bad ? "error" : "hint"}>{pinMsg.text}</p>}
             </>
           )}
-          <div className="danger-zone">
-            <h3>Danger Zone</h3>
-            <p className="hint">
-              Remove this vault from this device. You will be asked to confirm three times, including your master password.
-            </p>
-            <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-              <button type="button" className="danger-outline" onClick={() => setDeleteOpen(true)}>
-                Delete Vault from This Device…
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
@@ -860,6 +852,26 @@ export function SettingsDialog(props: {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {tab === "vaults" && (
+        <div className="settings-pane" role="tabpanel" id="settings-pane-vaults" aria-labelledby="settings-tab-vaults">
+          <h3>Vaults on this device</h3>
+          {props.vaultsPane}
+          <div className="danger-zone">
+            <h3>Danger Zone</h3>
+            <p className="hint">
+              Delete <b>{props.vault.name}</b> (the open vault) from this device: its encrypted file and its Touch ID / Face ID / PIN
+              unlock. You will be asked to confirm three times, including your master password. If the vault is synced, the copy on the
+              server and on your other devices is not touched.
+            </p>
+            <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+              <button type="button" className="danger-outline" onClick={() => setDeleteOpen(true)}>
+                Delete Vault from This Device…
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

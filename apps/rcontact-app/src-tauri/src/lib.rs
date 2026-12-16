@@ -18,6 +18,7 @@ mod live_sync;
 mod pairing;
 mod quick_unlock;
 mod updater;
+mod vaults;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -329,16 +330,6 @@ fn friendly(e: rcontact_core::Error) -> String {
 }
 
 #[derive(Serialize)]
-struct VaultFile {
-    path: String,
-    file_name: String,
-    label: String,
-    /// The vault's id (read from the file header), so the UI can tell which
-    /// entry is the open vault even if two spellings of its path differ.
-    vault_id: Option<String>,
-}
-
-#[derive(Serialize)]
 struct VaultInfo {
     path: String,
     vault_id: String,
@@ -470,17 +461,76 @@ fn new_vault_path(dir: &Path, name: &str) -> PathBuf {
     p
 }
 
-/// Only allow opening vault files that live in our vault directory.
+/// Only allow opening vault files that live in our vault directory or, on a
+/// computer, files the user added with "Open Existing Vault…".
 fn checked_vault_path(app: &AppHandle, path: &str) -> CmdResult<PathBuf> {
     let dir = vault_dir(app)?.canonicalize().map_err(|e| e.to_string())?;
     let p = Path::new(path)
         .canonicalize()
         .map_err(|_| "Vault file not found".to_string())?;
-    if p.parent() != Some(dir.as_path()) || p.extension().and_then(|e| e.to_str()) != Some("vault")
-    {
-        return Err("That file is not in the rContact vault folder".into());
+    if p.extension().and_then(|e| e.to_str()) != Some("vault") {
+        return Err("That file is not an rContact vault".into());
     }
-    Ok(p)
+    if p.parent() == Some(dir.as_path()) {
+        return Ok(p);
+    }
+    if cfg!(desktop) {
+        let reg = {
+            let _g = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            vaults::load(&app_data(app)?)
+        };
+        if vaults::allowed(&reg, &dir, &p) {
+            return Ok(p);
+        }
+    }
+    Err(
+        "That file is not in the rContact vault list — add it with Open Existing Vault… first."
+            .into(),
+    )
+}
+
+/// Serialises reads and writes of the vault list file (`vaults.json`).
+static REGISTRY_LOCK: StdMutex<()> = StdMutex::new(());
+
+/// Load the vault list (setting it up on first use), run `f`, and save the
+/// list if `f` (or the first-run setup) changed it.
+fn update_registry<T>(
+    app: &AppHandle,
+    f: impl FnOnce(&mut vaults::Registry, &Path) -> T,
+) -> CmdResult<T> {
+    let _g = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = vault_dir(app)?;
+    let data = app_data(app)?;
+    let mut reg = vaults::load(&data);
+    let before = reg.clone();
+    vaults::migrate(&mut reg, &dir);
+    let out = f(&mut reg, &dir);
+    if reg != before {
+        vaults::save(&data, &reg).map_err(|e| format!("Could not save the vault list: {e}"))?;
+    }
+    Ok(out)
+}
+
+/// A vault was unlocked: remember it as the last one, with its id and name.
+/// Never stops the vault from opening.
+fn remember_open(app: &AppHandle, i: &VaultInfo) {
+    let key = vaults::key(Path::new(&i.path));
+    if let Err(e) = update_registry(app, |r, _| {
+        vaults::record_opened(r, &key, &i.vault_id, &i.name, vaults::now_ms())
+    }) {
+        eprintln!("could not remember the opened vault: {e}");
+    }
+}
+
+/// The vault list with each vault's id read from its file header (it changes
+/// when an invite gives a vault a new id).
+fn with_file_ids(mut list: Vec<vaults::KnownVault>) -> Vec<vaults::KnownVault> {
+    for v in &mut list {
+        if let Ok(id) = Vault::peek_vault_id(&v.path) {
+            v.vault_id = Some(id);
+        }
+    }
+    list
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> CmdResult<T> {
@@ -491,35 +541,156 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 // ------------------------------------------------------------------ vault commands
 
+/// The vault list (without vaults removed from it), sorted by name.
 #[tauri::command]
-async fn list_vaults(app: AppHandle) -> CmdResult<Vec<VaultFile>> {
-    let dir = vault_dir(&app)?;
-    let mut out: Vec<VaultFile> = std::fs::read_dir(&dir)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("vault"))
-        .map(|p| {
-            let file_name = p
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_string();
-            let label = p
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .replace('_', " ");
-            VaultFile {
-                path: plain_path_string(&p),
-                vault_id: Vault::peek_vault_id(&p).ok(),
-                file_name,
-                label,
+async fn list_vaults(app: AppHandle) -> CmdResult<Vec<vaults::KnownVault>> {
+    let list = update_registry(&app, |r, dir| vaults::list(r, dir, false))?;
+    blocking(move || with_file_ids(list)).await
+}
+
+/// The vault list for the switcher and Manage Vaults, including vaults removed
+/// from the list, plus which one to offer first.
+#[derive(Serialize)]
+struct KnownVaults {
+    vaults: Vec<vaults::KnownVault>,
+    /// The vault to select first: the open one, else the last opened one.
+    last_path: Option<String>,
+    /// The vault open right now, if any.
+    open_path: Option<String>,
+    /// Where new vaults are created.
+    folder: String,
+}
+
+#[tauri::command]
+async fn known_vaults(app: AppHandle, state: State<'_, AppState>) -> CmdResult<KnownVaults> {
+    let open_path = state
+        .vault
+        .lock()
+        .await
+        .as_ref()
+        .map(|v| vaults::key(v.path()));
+    let out = update_registry(&app, |r, dir| {
+        let all = vaults::list(r, dir, true);
+        KnownVaults {
+            last_path: open_path.clone().or_else(|| vaults::preferred(r, &all)),
+            open_path,
+            folder: plain_path_string(dir),
+            vaults: all,
+        }
+    })?;
+    blocking(move || KnownVaults {
+        vaults: with_file_ids(out.vaults),
+        ..out
+    })
+    .await
+}
+
+/// One-time hand-over of the last-opened vault that rContact 1.0.5 kept in the
+/// web view's storage. Returns the vault to select first.
+#[tauri::command]
+async fn adopt_legacy_last_vault(
+    app: AppHandle,
+    path: String,
+    vault_id: Option<String>,
+) -> CmdResult<Option<String>> {
+    update_registry(&app, |r, dir| {
+        let all = vaults::list(r, dir, true);
+        vaults::adopt_legacy_last(r, &all, &path, vault_id.as_deref());
+        vaults::preferred(r, &all)
+    })
+}
+
+/// Computer only: add a `.vault` file from anywhere on disk to the vault list.
+#[tauri::command]
+async fn add_existing_vault(app: AppHandle, path: String) -> CmdResult<vaults::KnownVault> {
+    if cfg!(mobile) {
+        return Err("Opening vault files from elsewhere is only available on a computer.".into());
+    }
+    let p = Path::new(&path)
+        .canonicalize()
+        .map_err(|_| "Vault file not found".to_string())?;
+    if p.extension().and_then(|e| e.to_str()) != Some("vault") || !p.is_file() {
+        return Err("Please choose an rContact .vault file.".into());
+    }
+    let pp = p.clone();
+    let id = blocking(move || Vault::peek_vault_id(&pp))
+        .await?
+        .map_err(|_| "That file is not an rContact vault.".to_string())?;
+    let key = vaults::key(&p);
+    let known = with_file_ids(update_registry(&app, |r, dir| vaults::list(r, dir, true))?);
+    if let Some(dup) = known
+        .iter()
+        .find(|v| path_key(&v.path) != path_key(&key) && v.vault_id.as_deref() == Some(id.as_str()))
+    {
+        return Err(format!(
+            "This is the same vault as \"{}\", which is already in the list ({}).",
+            dup.label, dup.path
+        ));
+    }
+    let list = update_registry(&app, |r, dir| {
+        vaults::add_existing(r, dir, Path::new(&key), &id);
+        vaults::list(r, dir, true)
+    })?;
+    list.into_iter()
+        .find(|v| path_key(&v.path) == path_key(&key))
+        .ok_or_else(|| "Could not add the vault.".to_string())
+}
+
+/// Rename a vault in the list. The open vault is renamed inside the vault (so
+/// the new name syncs to your other devices); any other vault gets a name
+/// shown on this device only. Returns the open vault's new info when it was
+/// the one renamed.
+#[tauri::command]
+async fn rename_known_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    label: String,
+) -> CmdResult<Option<VaultInfo>> {
+    let label = label.trim().to_string();
+    let renamed_open = {
+        let mut g = state.vault.lock().await;
+        match g.as_mut() {
+            Some(v) if path_key(&vaults::key(v.path())) == path_key(&path) => {
+                if label.is_empty() {
+                    return Err("Please give the vault a name.".into());
+                }
+                v.set_vault_name(&label).map_err(friendly)?;
+                Some(info(v))
             }
-        })
-        .collect();
-    out.sort_by_key(|a| a.label.to_lowercase());
-    Ok(out)
+            _ => None,
+        }
+    };
+    update_registry(&app, |r, _| {
+        if renamed_open.is_some() {
+            vaults::set_name(r, &path, &label)
+        } else {
+            vaults::set_label(r, &path, &label)
+        }
+    })?;
+    Ok(renamed_open)
+}
+
+/// Remove a vault from the list. Never deletes the file: a file from elsewhere
+/// is forgotten, a vault-folder file is hidden and can be shown again.
+#[tauri::command]
+async fn forget_vault(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    let open = state
+        .vault
+        .lock()
+        .await
+        .as_ref()
+        .map(|v| vaults::key(v.path()));
+    if open.is_some_and(|o| path_key(&o) == path_key(&path)) {
+        return Err("That vault is open — switch to another vault (or lock) first.".into());
+    }
+    update_registry(&app, |r, dir| vaults::remove(r, dir, &path))
+}
+
+/// Show a vault that was removed from the list again.
+#[tauri::command]
+async fn restore_vault(app: AppHandle, path: String) -> CmdResult<()> {
+    update_registry(&app, |r, _| vaults::restore(r, &path))
 }
 
 #[tauri::command]
@@ -537,6 +708,7 @@ async fn create_vault(
         .map_err(friendly)?;
     let i = info(&v);
     state.set_vault(v).await;
+    remember_open(&app, &i);
     after_password_unlock(&app, &state).await;
     Ok(i)
 }
@@ -560,6 +732,7 @@ async fn open_vault(
     .map_err(friendly)?;
     let i = info(&v);
     state.set_vault(v).await;
+    remember_open(&app, &i);
     after_password_unlock(&app, &state).await;
     live_sync::restart(&app).await;
     Ok(i)
@@ -656,8 +829,9 @@ async fn delete_vault(
     let vault_path = v.path().to_path_buf();
     let vault_id = v.vault_id().to_string();
     if !vault_path_in_dir(&dir, &vault_path) {
-        return Err("That file is not in the rContact vault folder, so it was not deleted.".into());
+        return Err("This vault file is outside the rContact vault folder, so it was not deleted. Use Remove from List in Manage Vaults instead.".into());
     }
+    let list_key = vaults::key(&vault_path);
 
     // Nothing has changed up to here.
     state.live.stop();
@@ -676,6 +850,7 @@ async fn delete_vault(
     blocking(move || Vault::delete_closed_vault_file(&vault_path))
         .await?
         .map_err(|e| format!("The vault was closed, but its file could not be deleted: {e}"))?;
+    update_registry(&app, |r, _| vaults::forget_deleted(r, &list_key))?;
     Ok(())
 }
 
@@ -1076,6 +1251,7 @@ async fn quick_unlock_vault(
     .await??;
     let i = info(&v);
     state.set_vault(v).await;
+    remember_open(&app, &i);
     live_sync::restart(&app).await;
     Ok(i)
 }
@@ -1138,6 +1314,7 @@ async fn pin_unlock_vault(
     let v = blocking(move || open_with_stored_key(&p, &key)).await??;
     let i = info(&v);
     state.set_vault(v).await;
+    remember_open(&app, &i);
     live_sync::restart(&app).await;
     Ok(i)
 }
@@ -1499,6 +1676,7 @@ async fn import_mdb(
     let (v, stats) = out;
     let vault = info(&v);
     state.set_vault(v).await;
+    remember_open(&app, &vault);
     after_password_unlock(&app, &state).await;
     Ok(ImportOutcome { stats, vault })
 }
@@ -1613,7 +1791,7 @@ async fn join_remote(
 ) -> CmdResult<VaultInfo> {
     let dir = vault_dir(app)?;
     if local_vault_with_id(&dir, vault_id).is_some() {
-        return Err("This vault is already on this device — pick it from the vault list and unlock it. (To change its sync settings, use Settings → Sync.)".into());
+        return Err("This vault is already on this device — pick it from the vault list and unlock it. (If you removed it from the list, use Manage Vaults → Show Again. To change its sync settings, use Settings → Sync.)".into());
     }
     let path = new_vault_path(&dir, name);
     state.lock_all().await;
@@ -1621,6 +1799,7 @@ async fn join_remote(
         Ok((v, _report)) => {
             let i = info(&v);
             state.set_vault(v).await;
+            remember_open(app, &i);
             after_password_unlock(app, state).await;
             live_sync::restart(app).await;
             Ok(i)
@@ -1930,6 +2109,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_vaults,
+            known_vaults,
+            adopt_legacy_last_vault,
+            add_existing_vault,
+            rename_known_vault,
+            forget_vault,
+            restore_vault,
             create_vault,
             open_vault,
             lock_vault,

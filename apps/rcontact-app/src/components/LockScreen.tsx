@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { loadLastVault, pickInitialVault } from "../lastVault";
+import { migrateLastVault, pickInitialVault } from "../lastVault";
 import { backend, errorText } from "../api";
-import type { ImportStats, QuickUnlockStatus, VaultFile, VaultInfo } from "../types";
+import type { ImportStats, KnownVaults, QuickUnlockStatus, VaultFile, VaultInfo } from "../types";
 import { ImportDialog, JoinDialog, NewVaultDialog } from "./Dialogs";
 import { PasswordInput } from "./Field";
+import { Modal } from "./Modal";
 import { ConnectVaultDialog } from "./Pairing";
+import { openExistingVault, VaultManager } from "./Vaults";
 import { useIsMobileApp } from "../hooks";
 
 /** Vault paths that already had their automatic Face ID prompt this app session. */
 const autoPrompted = new Set<string>();
+/** The 1.0.5 "last vault" hand-over runs once per app session. */
+let legacyChecked = false;
 
 /**
  * Button text for the device unlock: "Unlock with Face ID / Passcode" on iPhone / iPad,
@@ -31,13 +35,14 @@ export function LockScreen(props: {
   manualCheck: { busy: boolean; text: string } | null;
   onCheckForUpdate: () => void;
 }) {
+  const [known, setKnown] = useState<KnownVaults | null>(null);
   const [vaults, setVaults] = useState<VaultFile[]>([]);
   const [path, setPath] = useState<string>("");
   const [pw, setPw] = useState("");
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [dialog, setDialog] = useState<"new" | "import" | "join" | "connect" | null>(null);
+  const [dialog, setDialog] = useState<"new" | "import" | "join" | "connect" | "manage" | null>(null);
   const mobileApp = useIsMobileApp();
   const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
   const [usePassword, setUsePassword] = useState(false);
@@ -118,16 +123,38 @@ export function LockScreen(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mobileApp, quickEnabled, quick, path]);
 
+  /** Reload the vault list and select `select`, else the vault asked for, else the last opened one. */
+  const loadVaults = async (select: string | null) => {
+    if (!legacyChecked) {
+      legacyChecked = true;
+      await migrateLastVault((p, id) => backend.adoptLegacyLastVault(p, id));
+    }
+    const k = await backend.knownVaults();
+    const shown = k.vaults.filter((v) => !v.hidden);
+    setKnown(k);
+    setVaults(shown);
+    // The vault asked for (after a lock or switch), else the last one opened, else the first.
+    setPath(pickInitialVault(shown, select ?? props.preselect, k.last_path));
+    return k;
+  };
+
   useEffect(() => {
-    backend
-      .listVaults()
-      .then((vs) => {
-        setVaults(vs);
-        // The vault asked for (after a lock or switch), else the last one opened, else the first.
-        setPath(pickInitialVault(vs, props.preselect, loadLastVault()));
-      })
-      .catch((e) => setErr(errorText(e)));
+    loadVaults(null).catch((e) => setErr(errorText(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.preselect]);
+
+  const addExisting = async () => {
+    setErr("");
+    try {
+      const added = await openExistingVault();
+      if (added) {
+        await loadVaults(added.path);
+        setDialog(null);
+      }
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
 
   const unlock = () => {
     if (!path) return;
@@ -291,6 +318,21 @@ export function LockScreen(props: {
             Add a synced vault by typing the details…
           </button>
         </p>
+        {(vaults.length > 0 || !mobileApp) && (
+          <p className="import-link">
+            {!mobileApp && (
+              <button type="button" className="link muted-link" onClick={() => void addExisting()}>
+                Open an existing vault file…
+              </button>
+            )}
+            {!mobileApp && (known?.vaults.length ?? 0) > 0 && " · "}
+            {(known?.vaults.length ?? 0) > 0 && (
+              <button type="button" className="link muted-link" onClick={() => setDialog("manage")}>
+                Manage vaults…
+              </button>
+            )}
+          </p>
+        )}
         {!mobileApp && (
           <p className="import-link">
             Migrating from METZ Phones Pro?{" "}
@@ -326,6 +368,22 @@ export function LockScreen(props: {
         />
       )}
       {dialog === "join" && <JoinDialog onClose={() => setDialog(null)} onJoined={(v) => props.onUnlocked(v)} />}
+      {dialog === "manage" && (
+        <Modal title="Manage Vaults" onClose={() => setDialog(null)} wide>
+          <VaultManager
+            known={known}
+            reload={() => loadVaults(path || null)}
+            openPath={null}
+            selectedPath={path}
+            onSwitch={(p) => {
+              setPath(p);
+              setDialog(null);
+            }}
+            onNew={() => setDialog("new")}
+            onOpenExisting={mobileApp ? undefined : () => void addExisting()}
+          />
+        </Modal>
+      )}
     </div>
   );
 }

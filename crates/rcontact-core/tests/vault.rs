@@ -306,3 +306,17 @@ fn adopt_invite_refused_when_vault_has_already_synced() {
     assert_eq!(v.vault_id(), id);
     assert!(v.sync_config().unwrap().is_none());
 }
+
+#[test]
+fn rename_vault_persists_and_rejects_empty_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let (p, mut v) = create(&dir, "Test Vault");
+    assert_eq!(v.meta().name, "Test Vault");
+    v.set_vault_name("  Office Phones  ").unwrap();
+    assert_eq!(v.meta().name, "Office Phones");
+    assert!(matches!(v.set_vault_name("   "), Err(Error::Invalid(_))));
+    assert_eq!(v.meta().name, "Office Phones");
+    drop(v);
+    let v = Vault::open(&p, PW).unwrap();
+    assert_eq!(v.meta().name, "Office Phones");
+}

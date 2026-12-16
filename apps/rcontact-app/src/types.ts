@@ -160,9 +160,28 @@ export interface NoteScan {
 export interface VaultFile {
   path: string;
   file_name: string;
+  /** Display name: the vault's own name (saved when it was last unlocked here) or a name set on this device. */
   label: string;
   /** Id of the vault in this file (null if it could not be read). */
   vault_id?: string | null;
+  /** Unix ms of the last unlock on this device. */
+  last_opened?: number | null;
+  /** Lives outside the app's vault folder (added with "Open Existing Vault…"). */
+  external?: boolean;
+  /** Removed from the list (the file is kept and can be shown again). */
+  hidden?: boolean;
+}
+
+/** The vault list for the switcher and Manage Vaults. */
+export interface KnownVaults {
+  /** Every vault, including ones removed from the list (hidden). */
+  vaults: VaultFile[];
+  /** The vault to select first: the open one, else the last opened one. */
+  last_path: string | null;
+  /** The vault open right now, if any. */
+  open_path: string | null;
+  /** Where new vaults are created. */
+  folder: string;
 }
 
 export interface VaultInfo {

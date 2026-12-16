@@ -726,6 +726,27 @@ table.overview tr.overview-row:hover td.overview-chevron { color: var(--accent);
 .or-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.85em; margin: 10px 0; }
 .or-divider::before, .or-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 
+/* Manage Vaults (toolbar menu, lock screen, Settings → Vaults) */
+.vault-manager { display: flex; flex-direction: column; gap: 4px; }
+.vault-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.vault-list > li { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: #fff; }
+.vault-list > li.current { border-color: var(--accent); background: var(--info-bg); }
+.vault-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.vault-main { min-width: 0; flex: 1 1 240px; }
+.vault-path { margin-top: 2px; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78em; color: var(--muted); }
+.vault-when { font-size: 0.82em; color: var(--muted); }
+.vault-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 6px; }
+.vault-tag { margin-left: 8px; font-size: 0.72em; border-radius: 8px; padding: 1px 7px; background: var(--chrome); color: var(--muted); vertical-align: 2px; }
+.vault-tag.on { background: var(--accent); color: #fff; }
+.vault-rename { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vault-rename input { flex: 1 1 200px; min-width: 0; }
+.vault-rename-hint { flex: 1 1 100%; margin: 2px 0 0; }
+.vault-confirm { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.vault-confirm-actions { display: flex; gap: 6px; }
+.vault-hidden-head { margin: 16px 0 6px; font-size: 0.9em; color: var(--muted); }
+.vault-manager-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+
 /* Settings → Danger Zone: delete this device's copy of a vault */
 .danger-zone {
   margin-top: 22px;
@@ -785,7 +806,7 @@ button.danger-outline:hover:not(:disabled) { background: #fdecea; border-color: 
   margin: 0 0 14px;
 }
 .seg.settings-tabs button {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
   padding: 7px 6px;
   white-space: nowrap;

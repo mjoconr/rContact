@@ -624,6 +624,18 @@ impl Vault {
         Ok(())
     }
 
+    /// Rename the vault. The name lives in the vault's (encrypted) metadata,
+    /// so it syncs to the other devices like any other change.
+    pub fn set_vault_name(&mut self, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("vault name must not be empty".into()));
+        }
+        let mut m = self.meta.clone();
+        m.name = name.to_string();
+        self.set_meta(m)
+    }
+
     // ------------------------------------------------------------------ contacts CRUD
 
     /// Create or update a contact. Returns the stored version.
