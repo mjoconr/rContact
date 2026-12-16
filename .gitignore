@@ -40,3 +40,6 @@ Thumbs.db
 
 # Exception: small synthetic Jet 4 test database (Apache-2.0 Jackcess test data)
 !crates/rcontact-import/tests/fixtures/jet4-sample.mdb
+
+# mdBook output
+docs/book/

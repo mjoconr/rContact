@@ -1,0 +1,42 @@
+# Syncing between devices
+
+Sync is optional. Without it, everything stays on the device. With it, your devices share a vault through your own [rVaultSync](https://mjoconr.github.io/rVaultSync/) server. The server only stores encrypted data and never sees your master password or keys.
+
+## Setting up the first device
+
+1. Set up a sync server, or ask the person who runs it for the details. See the [rVaultSync manual](https://mjoconr.github.io/rVaultSync/).
+2. Open the vault, go to **Settings → Sync**, enter the **sync server address** and **sync token**, and press **Save Sync Settings**.
+3. Press **Sync** (the sync button in the top bar).
+
+## Adding the vault on another device
+
+The easy way:
+
+1. On the first device, open **Settings → Sync → Pair iPhone / iPad (QR Code)**.
+2. On the new device, on the unlock screen, choose **Connect to Existing Vault (QR / Setup Code)**.
+3. Scan the QR code, or use **Paste Setup Code** (the first device has a **Copy Setup Code** button).
+4. Type the vault's master password once.
+
+The QR or setup code contains the server address, vault id and sync token, **never the master password**. Keep it private and close the window when done.
+
+The manual way also works: **Add a synced vault by typing the details…**, with the server, token and **Vault ID** (shown in **Settings → Sync**).
+
+On iPhone and iPad, **.MDB** import is not available; bring vaults onto the device with a synced vault.
+
+## Invite codes
+
+A sync server administrator can create an invite code (`rvault-invite:v1:…`). Install rContact, create a vault with your own master password, import your contacts, then open **Settings → Sync → Use an Invite Code**, paste the code (or tap **Scan QR** on iPhone) and press **Connect & Sync**. The master password is asked once more. Only a vault that has never synced can use an invite.
+
+## When sync happens
+
+Once sync is set up, rContact syncs automatically: shortly after unlocking, a few seconds after you save or delete a contact, and every 5 minutes while the vault is open. Background syncs never pop up errors; the toolbar shows "Synced 2m ago" or "Offline — will retry". The **Sync** button still syncs on demand.
+
+While a vault is unlocked, changes made on another device usually appear within a second or two. Coming back to the app also syncs straight away.
+
+## Conflicts
+
+Offline edits merge field by field, so a phone changed on the PC and a note changed on the iPhone are both kept. If the **same** field changed on both, the newer edit wins and the other version is kept as a "conflict copy" contact. If the same login changed on both, both passwords are kept as separate logins.
+
+## Changing the master password
+
+Changing the master password on one device does not yet update the other devices' copies. They keep working with the old password until they are joined again.

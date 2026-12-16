@@ -11,6 +11,8 @@ sync between your devices.
 [![CI](https://github.com/mjoconr/rContact/actions/workflows/ci.yml/badge.svg)](https://github.com/mjoconr/rContact/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+**Manual:** [mjoconr.github.io/rContact](https://mjoconr.github.io/rContact/) — usage and manual for installing, vaults, the contact list, sync and more.
+
 ## Contents
 
 - [Features](#features)

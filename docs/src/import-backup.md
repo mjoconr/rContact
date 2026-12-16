@@ -1,0 +1,39 @@
+# Import, backup and export
+
+## Importing a METZ Phones Pro database (desktop)
+
+rContact imports METZ Phones Pro v8.00 `.MDB` files. The import runs on your computer, never changes your original file, and needs no extra software. Close METZ Phones Pro first.
+
+1. On the unlock screen, click **Import a .MDB database…**, or, with a vault open, **Settings → Import .MDB database…**.
+2. Choose your `.MDB` file, name the new vault and choose a master password.
+3. rContact shows a summary of what was imported. Each `.MDB` becomes its own vault.
+
+Import is only available on desktop.
+
+### Command line import
+
+The `rcontact-import` tool is on the [Releases page](https://github.com/mjoconr/rContact/releases/latest).
+
+```bash
+# Optional: structure-only check (counts only, no data shown)
+rcontact-import --mdb /path/to/contacts.MDB --inspect
+
+# Import into a new vault (asks for a master password twice)
+rcontact-import --mdb /path/to/Home.MDB --vault home.vault --name "Home"
+```
+
+Other options: `--csv-dir DIR` imports an already exported folder of CSV files, `--append` adds into an existing vault, and `--name` sets the vault name. Copy the resulting `.vault` file into the [vault folder](install.md#where-your-vaults-live). The tool prints only counts, never names, notes or passwords.
+
+## Encrypted backup
+
+**Settings → 💾 Export Encrypted Backup** saves a copy of the encrypted vault file wherever you choose, such as a USB stick. It opens with the same master password.
+
+You can also copy the vault files from the [vault folder](install.md#where-your-vaults-live).
+
+## Emergency Sheet
+
+**Settings → 🖨 Print Emergency Sheet** prints a page with the vault name, Vault ID, sync server, recovery steps and blank lines to **write the master password by hand**. It never prints the password or any vault contents.
+
+## Export
+
+Apart from the encrypted backup, rContact has no export to other formats such as CSV or vCard.

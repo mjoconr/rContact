@@ -1,0 +1,13 @@
+[book]
+title = "rContact Manual"
+description = "Usage and manual for rContact, an encrypted address book and password keeper"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+site-url = "/rContact/"
+git-repository-url = "https://github.com/mjoconr/rContact"
+edit-url-template = "https://github.com/mjoconr/rContact/edit/main/docs/{path}"
