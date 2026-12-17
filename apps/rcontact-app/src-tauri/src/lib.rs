@@ -14,6 +14,7 @@
 //!   `reveal_login_password` / `copy_login_password` fail with
 //!   [`SECRET_AUTH_REQUIRED`] until `authorize_secret_access` succeeds.
 
+mod address_lookup;
 mod live_sync;
 mod pairing;
 mod quick_unlock;
@@ -2249,6 +2250,7 @@ pub fn run() {
             join_vault_from_code,
             apply_pairing_code,
             apply_sync_invite,
+            address_lookup::lookup_address,
         ])
         .run(tauri::generate_context!())
         .expect("error while running rContact");

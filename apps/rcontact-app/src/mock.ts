@@ -527,6 +527,15 @@ export function createMockBackend(): Backend {
       throw "PIN unlock needs the desktop or iPhone app (this is the browser preview).";
     },
     platformInfo: async () => ({ kind: "desktop", os: "browser", mobile: false }),
+    lookupAddress: async (query) => {
+      const q = query.trim();
+      if (!q) throw "Type part of an address to look up.";
+      // Synthetic results only: the browser preview never contacts a lookup service.
+      return [
+        { display_name: "1, Example Street, Sampleton, South Australia, 5000, Australia", street: "1 Example Street", city: "Sampleton", state: "SA", zip: "5000", country: "Australia" },
+        { display_name: "1, Example Road, Testville, Victoria, 3000, Australia", street: "1 Example Road", city: "Testville", state: "VIC", zip: "3000", country: "Australia" },
+      ];
+    },
     appVersion: async () => "0.0.0-preview",
     checkForUpdate: async () => ({
       available: false,

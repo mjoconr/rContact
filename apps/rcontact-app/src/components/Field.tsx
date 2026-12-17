@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIsMobile } from "../hooks";
 import { fieldSpelling, NO_SPELLING, PROSE } from "../spelling";
+import { AddressLookup } from "./AddressLookup";
 import type { Address, LabeledValue } from "../types";
 import { emptyAddress } from "../types";
 
@@ -276,14 +277,20 @@ export function AddressEditor(props: { address: Address; onChange: (a: Address) 
   const set = (patch: Partial<Address>) => props.onChange({ ...a, ...patch });
   return (
     <div className="address-editor">
-      <div className="list-editor-head">
-        <input className="list-label strong" value={a.label} onChange={(e) => set({ label: e.target.value })} {...PROSE} />
-        {props.onRemove && (
-          <button className="icon-btn danger" aria-label="Remove address" onClick={props.onRemove}>
-            ✕
-          </button>
-        )}
-      </div>
+      <AddressLookup
+        address={a}
+        onApply={props.onChange}
+        heading={
+          <div className="list-editor-head">
+            <input className="list-label strong" value={a.label} onChange={(e) => set({ label: e.target.value })} {...PROSE} />
+            {props.onRemove && (
+              <button className="icon-btn danger" aria-label="Remove address" onClick={props.onRemove}>
+                ✕
+              </button>
+            )}
+          </div>
+        }
+      />
       <div className="grid2">
         <Field spellCheck autoCorrect="on" label="Street" value={a.street} onChange={(v) => set({ street: v })} multiline={false} wide />
         <Field spellCheck autoCorrect="on" label="City / Suburb" value={a.city} onChange={(v) => set({ city: v })} />

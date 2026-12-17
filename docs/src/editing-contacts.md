@@ -21,6 +21,23 @@ Each contact has these tabs:
 | **Email** | Email addresses and web sites. |
 | **Notes** | Note 1, Note 2, custom fields and the call log. See [Notes and custom fields](notes.md). |
 
+## Looking up an address
+
+Address lookup helps you type a new address or fix an old one. It works for addresses anywhere in the world.
+
+1. In an address (the **Primary Address** on the Record tab, or any address on the Address tab), press **Look up**.
+2. A search bar opens inside the address. It already holds what the address fields contain, so for an old record you can usually press **Search** straight away. For a new contact it starts empty: type part of the address, such as *1 King William St Adelaide*.
+3. Press **Enter** or **Search**. Up to five matches appear.
+4. Click the right one. rContact fills in **Street**, **City / Suburb**, **State**, **Postcode** and **Country**, then closes the search bar. Fields the match doesn't have, such as the street when you searched for a town, are left as they were. Press **Close** (or **Esc**) to stop without changing anything.
+
+Check the result and press **Save** as usual. For Australian, US and Canadian addresses the state is filled in as the short form (for example **SA**, **NSW**, **CA**). Australian and New Zealand addresses use the suburb for **City / Suburb**.
+
+Results come from [OpenStreetMap](https://www.openstreetmap.org/copyright). Only the text in the search bar is sent, and only when you press **Search**. Nothing is sent while you type. Lookup needs an internet connection. To hide the **Look up** button, turn off **Settings → General → Address lookup**.
+
+## Spell checking
+
+Notes, and text fields such as company, title, department, categories, custom fields, street, suburb and country, are spell-checked and autocorrected on every platform. Names, the state, phone numbers, email addresses, web sites, postcodes, logins, passwords and search are never spell-checked or autocorrected, so they are not changed behind your back. On Linux, install a hunspell dictionary for your language (for example the `hunspell-en-au` package) if words aren't being checked.
+
 ## Saving
 
 Changes are saved when you press **Save**. If you try to move to another contact or lock while there are unsaved changes, rContact asks **"Discard changes?"** so you can keep editing or discard them.

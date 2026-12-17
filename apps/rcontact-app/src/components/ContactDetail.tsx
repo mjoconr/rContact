@@ -3,6 +3,7 @@ import type { Contact, CredentialSuggestion, LabeledValue, NoteScan, VaultInfo }
 import { emptyAddress, isMaskedPassword } from "../types";
 import { maskSecrets } from "../hooks";
 import { AddressEditor, Field, LabeledList } from "./Field";
+import { AddressLookup } from "./AddressLookup";
 import { LoginsTab } from "./LoginsTab";
 
 export const TABS = ["Overview", "Record", "Logins", "Address", "Phone", "Email", "Notes"] as const;
@@ -51,7 +52,7 @@ function RecordTab(props: { d: Contact; set: (p: Partial<Contact>) => void; secr
       </div>
       <div className="card-columns">
         <div className="card-section">
-          <h3>Primary Address</h3>
+          <AddressLookup heading={<h3>Primary Address</h3>} address={d.address} onApply={(a) => set({ address: a })} />
           <Field spellCheck autoCorrect="on" label="Street" value={d.address.street} onChange={(v) => set({ address: { ...d.address, street: v } })} />
           <div className="grid2">
             <Field spellCheck autoCorrect="on" label="City / Suburb" value={d.address.city} onChange={(v) => set({ address: { ...d.address, city: v } })} />

@@ -14,6 +14,7 @@ import type {
   VaultInfo,
 } from "../types";
 import { Field, TokenField } from "./Field";
+import { loadAddressLookupEnabled, saveAddressLookupEnabled } from "../addressLookup";
 import { useIsMobileApp } from "../hooks";
 import { Modal } from "./Modal";
 import { DeleteVaultDialog } from "./DeleteVaultDialog";
@@ -546,6 +547,7 @@ export function SettingsDialog(props: {
     }
   };
   const [tab, setTab] = useState<SettingsTab>(props.initialTab ?? "general");
+  const [addressLookup, setAddressLookup] = useState(loadAddressLookupEnabled);
   const tabs: [SettingsTab, string][] = [
     ["general", "General"],
     ["security", "Security"],
@@ -651,6 +653,19 @@ export function SettingsDialog(props: {
           </label>
           {secretAuthHint && <p className="hint">{secretAuthHint}</p>}
           {lockMsg && <p className="hint">{lockMsg}</p>}
+          <h3>Address lookup</h3>
+          <label className="chk">
+            <input
+              type="checkbox"
+              checked={addressLookup}
+              onChange={(e) => {
+                setAddressLookup(e.target.checked);
+                saveAddressLookupEnabled(e.target.checked);
+              }}
+            />{" "}
+            Show the Look up button on addresses
+          </label>
+          <p className="hint">Clicking Look up sends only the address you search for to OpenStreetMap. Nothing is sent while you type.</p>
         </div>
       )}
 

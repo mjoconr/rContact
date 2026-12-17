@@ -858,3 +858,24 @@ button.danger-outline:hover:not(:disabled) { background: #fdecea; border-color: 
 
 /* The contact list is focusable (arrow keys / type-to-search); the selected row already shows where you are. */
 .table-wrap:focus { outline: none; }
+
+/* ---------- address lookup (Look up button + inline search in address cards) ---------- */
+.address-lookup-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.address-lookup-head > h3 { margin: 0; }
+.address-lookup-head > .list-editor-head { flex: 1 1 auto; min-width: 0; margin-bottom: 0; }
+.address-lookup-btn { flex: 0 0 auto; padding: 3px 10px; font-size: 0.85em; }
+.address-lookup { margin: 0 0 10px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--info-bg); }
+.address-lookup-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.address-lookup-bar input { flex: 1 1 200px; min-width: 0; }
+.address-lookup-bar button { flex: 0 0 auto; }
+.address-lookup-msg { margin: 6px 0 0; overflow-wrap: anywhere; }
+.address-lookup-credit { font-size: 0.8em; }
+.address-lookup-results { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.address-lookup-results button { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; background: #fff; white-space: normal; }
+.address-lookup-line { font-weight: 600; overflow-wrap: anywhere; }
+.address-lookup-full { font-size: 0.85em; color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .address-lookup-bar input { font-size: 16px; flex-basis: 100%; }
+}
+.app.mobile .address-lookup-bar input { font-size: 16px; flex-basis: 100%; }
+.app.mobile .address-lookup-bar button { flex: 1 1 0; }

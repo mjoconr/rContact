@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-17_
 
 rContact is a **local-first** application. All of your contacts, notes, TOTP
 secrets and logins are stored in encrypted vault files on your own device.
@@ -24,6 +24,13 @@ The only network connections rContact makes are started or configured by you:
   fetches `latest.json` (and, if you choose to install, the signed update) from
   GitHub Releases at `github.com/mjoconr/rContact`. GitHub may log standard
   request information under its own privacy policy.
+- **Address lookup.** Only when you press **Look up** and then **Search** in an
+  address, the text in the search bar (and your device's language, so results
+  come back in it) is sent to the OpenStreetMap Nominatim service at
+  `nominatim.openstreetmap.org`. Nothing else from the contact or vault is sent,
+  and nothing is sent while you type. OpenStreetMap may log standard request
+  information (such as your IP address) under its own privacy policy. You can
+  hide the Look up button in **Settings → General → Address lookup**.
 
 ## Your data
 

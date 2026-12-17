@@ -2,6 +2,7 @@
 // an in-memory mock (synthetic data only) when opened in a plain browser.
 
 import type {
+  AddressSuggestion,
   Contact,
   ContactSummary,
   CredentialSuggestion,
@@ -137,6 +138,8 @@ export interface Backend {
   /** Version of the running app. */
   /** Desktop or mobile build (iPhone/Android hide desktop-only features). */
   platformInfo(): Promise<PlatformInfo>;
+  /** Look up an address (OpenStreetMap). Only called when the user presses Search; sends only the query. */
+  lookupAddress(query: string, language?: string): Promise<AddressSuggestion[]>;
   appVersion(): Promise<string>;
   /** Ask GitHub Releases whether a newer version exists (never installs). */
   checkForUpdate(): Promise<UpdateStatus>;
@@ -265,6 +268,7 @@ function createTauriBackend(): Backend {
     setUnlockPin: (password, pin) => call("set_unlock_pin", { password, pin }),
     pinUnlockVault: (path, pin) => call("pin_unlock_vault", { path, pin }),
     platformInfo: () => call("platform_info"),
+    lookupAddress: (query, language) => call("lookup_address", { query, language: language ?? null }),
     appVersion: () => call("app_version"),
     checkForUpdate: () => call("check_for_update"),
     installUpdate: () => call("install_update"),

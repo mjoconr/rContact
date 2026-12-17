@@ -16,6 +16,16 @@ export interface Address {
   country: string;
 }
 
+/** One address lookup result, already split into the address fields. */
+export interface AddressSuggestion {
+  display_name: string;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  country: string;
+}
+
 export interface CallLogEntry {
   contact_by: string;
   scheduled: string;
