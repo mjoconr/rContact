@@ -81,13 +81,13 @@ export function NewVaultDialog(props: { onClose: () => void; onCreated: (v: Vaul
           }}
         >
           <Field
+            spellCheck
+            autoCorrect="on"
             label="Vault name"
             value={name}
             onChange={setName}
             placeholder="e.g. Family Phone Book"
             autoComplete="off"
-            autoCorrect="on"
-            spellCheck={true}
             autoFocus
           />
           {err && <p className="error">{err}</p>}
@@ -167,10 +167,10 @@ export function ImportDialog(props: { onClose: () => void; onImported: (v: Vault
         Each <code>.MDB</code> becomes its own encrypted vault. Your original file is only read, never changed.
       </p>
       <div className="row">
-        <Field label="METZ database (.MDB)" value={path} onChange={setPath} placeholder="/path/to/contacts.MDB" wide />
+        <Field autoCorrect="off" label="METZ database (.MDB)" value={path} onChange={setPath} placeholder="/path/to/contacts.MDB" wide />
         {!backend.isMock && <button onClick={pick}>Browse…</button>}
       </div>
-      <Field label="Vault name" value={name} onChange={setName} />
+      <Field spellCheck autoCorrect="on" label="Vault name" value={name} onChange={setName} />
       <PasswordPair pw={pw} pw2={pw2} setPw={setPw} setPw2={setPw2} />
       {err && <p className="error">{err}</p>}
       <div className="modal-actions">
@@ -236,10 +236,10 @@ export function JoinDialog(props: { onClose: () => void; onJoined: (v: VaultInfo
   return (
     <Modal title="Add a synced vault to this device" onClose={props.onClose}>
       <p className="hint">Copy these from Settings → Sync on a device that already has the vault.</p>
-      <Field label="Sync server address" value={url} onChange={setUrl} />
+      <Field autoCorrect="off" label="Sync server address" value={url} onChange={setUrl} />
       <TokenField label="Sync token" value={token} onChange={setToken} />
-      <Field label="Vault ID" value={vaultId} onChange={setVaultId} />
-      <Field label="Name on this device" value={name} onChange={setName} />
+      <Field autoCorrect="off" label="Vault ID" value={vaultId} onChange={setVaultId} />
+      <Field spellCheck autoCorrect="on" label="Name on this device" value={name} onChange={setName} />
       <Field label="Master password" type="password" value={pw} onChange={setPw} autoComplete="current-password" />
       {err && <p className="error">{err}</p>}
       <div className="modal-actions">
@@ -306,6 +306,7 @@ function InviteCard(props: { onApplied: (o: InviteOutcome) => void }) {
         }}
       >
         <Field
+          autoCorrect="off"
           label="Invite code"
           value={code}
           onChange={setCode}
@@ -678,13 +679,13 @@ export function SettingsDialog(props: {
               <div className="or-divider">Or configure manually</div>
             </>
           )}
-          <Field label="Sync server address" value={url} onChange={setUrl} placeholder="https://sync.example.com" />
+          <Field autoCorrect="off" label="Sync server address" value={url} onChange={setUrl} placeholder="https://sync.example.com" />
           <TokenField
             label={cfg?.has_token ? "Sync token (leave empty to keep current)" : "Sync token"}
             value={token}
             onChange={setToken}
           />
-          <Field label="Vault ID (needed to add this vault on another device)" value={props.vault.vault_id} />
+          <Field autoCorrect="off" label="Vault ID (needed to add this vault on another device)" value={props.vault.vault_id} />
           <div className="modal-actions">
             <button className="primary" onClick={saveSync}>
               Save Sync Settings

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIsMobile } from "../hooks";
+import { fieldSpelling, NO_SPELLING, PROSE } from "../spelling";
 import type { Address, LabeledValue } from "../types";
 import { emptyAddress } from "../types";
 
@@ -38,8 +39,8 @@ export function Field(props: {
           readOnly={ro}
           placeholder={props.placeholder}
           autoComplete={props.autoComplete ?? "off"}
-          spellCheck={props.spellCheck ?? false}
-          autoCorrect={props.autoCorrect}
+          spellCheck={false}
+          autoCorrect="off"
           autoFocus={props.autoFocus}
           onFocus={props.onFocus}
           onBlur={props.onBlur}
@@ -60,6 +61,8 @@ export function Field(props: {
           onFocus={props.onFocus}
           onBlur={props.onBlur}
           onChange={(e) => props.onChange?.(e.target.value)}
+          spellCheck={fieldSpelling(props).spellCheck}
+          autoCorrect={fieldSpelling(props).autoCorrect}
         />
       ) : (
         <input
@@ -68,8 +71,8 @@ export function Field(props: {
           type={props.type ?? "text"}
           placeholder={props.placeholder}
           autoComplete={props.autoComplete ?? "off"}
-          spellCheck={props.spellCheck ?? false}
-          autoCorrect={props.autoCorrect}
+          spellCheck={fieldSpelling(props).spellCheck}
+          autoCorrect={fieldSpelling(props).autoCorrect}
           autoFocus={props.autoFocus}
           onChange={(e) => props.onChange?.(e.target.value)}
         />
@@ -111,8 +114,8 @@ export function PasswordInput(props: {
         placeholder={props.placeholder}
         autoComplete={props.autoComplete ?? "off"}
         spellCheck={props.spellCheck ?? false}
-        autoCorrect={props.autoCorrect}
-        autoCapitalize={shown ? "off" : undefined}
+        autoCorrect={props.autoCorrect ?? "off"}
+        autoCapitalize="off"
         autoFocus={props.autoFocus}
         onFocus={props.onFocus}
         onBlur={props.onBlur}
@@ -225,6 +228,8 @@ export function LabeledList(props: {
             list={`labels-${props.title}`}
             value={it.label}
             onChange={(e) => set(i, { label: e.target.value })}
+            spellCheck={false}
+            autoCorrect="off"
           />
           {mobile ? (
             <WrappingValue
@@ -239,6 +244,7 @@ export function LabeledList(props: {
               value={it.value}
               placeholder={props.placeholder}
               onChange={(e) => set(i, { value: e.target.value })}
+              {...NO_SPELLING}
             />
           )}
           {props.showExt && (
@@ -248,6 +254,7 @@ export function LabeledList(props: {
               placeholder="ext"
               aria-label="Extension"
               onChange={(e) => set(i, { ext: e.target.value })}
+              {...NO_SPELLING}
             />
           )}
           <button className="icon-btn danger" aria-label="Remove" onClick={() => props.onChange(props.items.filter((_, j) => j !== i))}>
@@ -270,7 +277,7 @@ export function AddressEditor(props: { address: Address; onChange: (a: Address) 
   return (
     <div className="address-editor">
       <div className="list-editor-head">
-        <input className="list-label strong" value={a.label} onChange={(e) => set({ label: e.target.value })} />
+        <input className="list-label strong" value={a.label} onChange={(e) => set({ label: e.target.value })} {...PROSE} />
         {props.onRemove && (
           <button className="icon-btn danger" aria-label="Remove address" onClick={props.onRemove}>
             ✕
@@ -278,11 +285,11 @@ export function AddressEditor(props: { address: Address; onChange: (a: Address) 
         )}
       </div>
       <div className="grid2">
-        <Field label="Street" value={a.street} onChange={(v) => set({ street: v })} multiline={false} wide />
-        <Field label="City / Suburb" value={a.city} onChange={(v) => set({ city: v })} />
+        <Field spellCheck autoCorrect="on" label="Street" value={a.street} onChange={(v) => set({ street: v })} multiline={false} wide />
+        <Field spellCheck autoCorrect="on" label="City / Suburb" value={a.city} onChange={(v) => set({ city: v })} />
         <Field label="State" value={a.state} onChange={(v) => set({ state: v })} />
         <Field label="Postcode" value={a.zip} onChange={(v) => set({ zip: v })} />
-        <Field label="Country" value={a.country} onChange={(v) => set({ country: v })} />
+        <Field spellCheck autoCorrect="on" label="Country" value={a.country} onChange={(v) => set({ country: v })} />
       </div>
     </div>
   );

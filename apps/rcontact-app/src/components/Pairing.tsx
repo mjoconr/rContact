@@ -193,6 +193,7 @@ export function ConnectVaultDialog(props: {
                 placeholder="rcontact://pair?…"
                 autoComplete="off"
                 autoCapitalize="off"
+                autoCorrect="off"
                 spellCheck={false}
                 onChange={(e) => setCode(e.target.value)}
               />
@@ -227,7 +228,7 @@ export function ConnectVaultDialog(props: {
                   if (pw && !busy) connect();
                 }}
               >
-                <Field label="Name on this device" value={name} onChange={setName} />
+                <Field spellCheck autoCorrect="on" label="Name on this device" value={name} onChange={setName} />
                 <Field
                   label="Master password"
                   type="password"

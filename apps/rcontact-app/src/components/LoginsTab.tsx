@@ -223,6 +223,8 @@ function TotpPanel(props: {
             placeholder="e.g. JBSW Y3DP EHPK 3PXP"
             onChange={(e) => props.setSecret(e.target.value)}
             spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
             autoComplete="off"
           />
           <button className="big-btn" onClick={() => setShowSecret(!showSecret)}>
@@ -373,6 +375,8 @@ function LoginCard(props: {
           value={c.label}
           placeholder="What is this login for? (e.g. MyGov)"
           onChange={(e) => set({ label: e.target.value })}
+          spellCheck
+          autoCorrect="on"
         />
         <button className="icon-btn danger" onClick={props.onRemove} aria-label="Remove login" title="Remove login">
           🗑
@@ -381,7 +385,10 @@ function LoginCard(props: {
       <label className="big-field">
         <span>Website</span>
         <div className="big-row">
-          <input value={c.url} placeholder="https://" onChange={(e) => set({ url: e.target.value })} spellCheck={false} />
+          <input value={c.url} placeholder="https://" onChange={(e) => set({ url: e.target.value })} spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+          />
           <button
             type="button"
             className="big-btn"
@@ -401,7 +408,7 @@ function LoginCard(props: {
       <label className="big-field">
         <span>Username</span>
         <div className="big-row">
-          <input value={c.username} onChange={(e) => set({ username: e.target.value })} spellCheck={false} autoComplete="off" />
+          <input value={c.username} onChange={(e) => set({ username: e.target.value })} spellCheck={false} autoComplete="off" autoCorrect="off" autoCapitalize="off" />
           <button className="big-btn" onClick={() => copy(c.username, "Username")}>
             Copy Username
           </button>
@@ -421,6 +428,8 @@ function LoginCard(props: {
               set({ password: e.target.value });
             }}
             spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
             autoComplete="new-password"
           />
           <button className="big-btn" onClick={() => void toggleShow()}>
@@ -444,7 +453,7 @@ function LoginCard(props: {
         <button className={totpOn ? "on" : ""} onClick={toggleTotp} aria-pressed={totpOn}>
           2FA Code ({totpOn ? "On" : "Off"})
         </button>
-        <input className="login-notes" value={c.notes} placeholder="Notes (optional)" onChange={(e) => set({ notes: e.target.value })} />
+        <input className="login-notes" value={c.notes} placeholder="Notes (optional)" onChange={(e) => set({ notes: e.target.value })} spellCheck autoCorrect="on" />
       </div>
       {showOptions && <PasswordOptionsPanel onUse={usePassword} notify={props.notify} />}
       {showHistory && history.length > 0 && (

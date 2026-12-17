@@ -36,7 +36,7 @@ function RecordTab(props: { d: Contact; set: (p: Partial<Contact>) => void; secr
   return (
     <div className="record-card">
       <div className="card-section">
-        <Field label="Company" value={d.company} onChange={(v) => set({ company: v })} wide />
+        <Field spellCheck autoCorrect="on" label="Company" value={d.company} onChange={(v) => set({ company: v })} wide />
         <div className="name-row">
           <Field label="Prefix" value={d.prefix} onChange={(v) => set({ prefix: v })} />
           <Field label="First" value={d.first_name} onChange={(v) => set({ first_name: v })} />
@@ -45,19 +45,19 @@ function RecordTab(props: { d: Contact; set: (p: Partial<Contact>) => void; secr
           <Field label="Suffix" value={d.suffix} onChange={(v) => set({ suffix: v })} />
         </div>
         <div className="grid2">
-          <Field label="Title" value={d.title} onChange={(v) => set({ title: v })} />
-          <Field label="Department" value={d.department} onChange={(v) => set({ department: v })} />
+          <Field spellCheck autoCorrect="on" label="Title" value={d.title} onChange={(v) => set({ title: v })} />
+          <Field spellCheck autoCorrect="on" label="Department" value={d.department} onChange={(v) => set({ department: v })} />
         </div>
       </div>
       <div className="card-columns">
         <div className="card-section">
           <h3>Primary Address</h3>
-          <Field label="Street" value={d.address.street} onChange={(v) => set({ address: { ...d.address, street: v } })} />
+          <Field spellCheck autoCorrect="on" label="Street" value={d.address.street} onChange={(v) => set({ address: { ...d.address, street: v } })} />
           <div className="grid2">
-            <Field label="City / Suburb" value={d.address.city} onChange={(v) => set({ address: { ...d.address, city: v } })} />
+            <Field spellCheck autoCorrect="on" label="City / Suburb" value={d.address.city} onChange={(v) => set({ address: { ...d.address, city: v } })} />
             <Field label="State" value={d.address.state} onChange={(v) => set({ address: { ...d.address, state: v } })} />
             <Field label="Postcode" value={d.address.zip} onChange={(v) => set({ address: { ...d.address, zip: v } })} />
-            <Field label="Country" value={d.address.country} onChange={(v) => set({ address: { ...d.address, country: v } })} />
+            <Field spellCheck autoCorrect="on" label="Country" value={d.address.country} onChange={(v) => set({ address: { ...d.address, country: v } })} />
           </div>
         </div>
         <div className="card-section">
@@ -80,6 +80,7 @@ function RecordTab(props: { d: Contact; set: (p: Partial<Contact>) => void; secr
       </div>
       <div className="card-section">
         <Field
+          spellCheck autoCorrect="on"
           label="Categories (comma separated)"
           value={d.categories.join(", ")}
           onChange={(v) => set({ categories: v.split(",").map((s) => s.trim()).filter(Boolean) })}
@@ -274,14 +275,14 @@ function NotesTab(props: {
       {customExpanded ? (
         <div className="grid2 notes-custom">
           {[0, 1, 2, 3].map((i) => (
-            <Field key={i} label={customLabel(i)} value={customValue(i)} onChange={(v) => setCustom(i, v)} />
+            <Field key={i} spellCheck autoCorrect="on" label={customLabel(i)} value={customValue(i)} onChange={(v) => setCustom(i, v)} />
           ))}
         </div>
       ) : filledCustom.length > 0 ? (
         <div className="notes-custom notes-custom-filled">
           <div className="grid2">
             {filledCustom.map((i) => (
-              <Field key={i} label={customLabel(i)} value={customValue(i)} onChange={(v) => setCustom(i, v)} />
+              <Field key={i} spellCheck autoCorrect="on" label={customLabel(i)} value={customValue(i)} onChange={(v) => setCustom(i, v)} />
             ))}
           </div>
           {filledCustom.length < 4 && (

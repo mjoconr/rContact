@@ -144,7 +144,7 @@ export function VaultManager(p: {
                     void saveRename(v);
                   }}
                 >
-                  <input value={label} onChange={(e) => setLabel(e.target.value)} autoFocus aria-label="Vault name" />
+                  <input value={label} onChange={(e) => setLabel(e.target.value)} autoFocus aria-label="Vault name" spellCheck autoCorrect="on" />
                   <button className="primary" type="submit" disabled={busy || (isOpen && !label.trim())}>
                     Save
                   </button>
