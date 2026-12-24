@@ -20,6 +20,7 @@ import type {
   ShareTarget,
   SyncReport,
   InviteOutcome,
+  LinkTarget,
   TransferResult,
   TotpCode,
   RemoteUpdate,
@@ -71,21 +72,21 @@ export interface Backend {
    */
   deleteVault(password: string): Promise<void>;
   listContacts(query: string, letter: string | null): Promise<ContactSummary[]>;
-  getContact(id: string): Promise<Contact>;
+  getContact(id: string, vaultId?: string | null): Promise<Contact>;
   saveContact(contact: Contact): Promise<Contact>;
   /** Delete button: move to Recently Deleted (restorable for 30 days). */
-  trashContact(id: string): Promise<void>;
-  restoreContact(id: string): Promise<Contact>;
+  trashContact(id: string, vaultId?: string | null): Promise<void>;
+  restoreContact(id: string, vaultId?: string | null): Promise<Contact>;
   /** Contacts in Recently Deleted, most recently deleted first. */
   listTrashed(): Promise<ContactSummary[]>;
   /** Permanently delete one contact that is in Recently Deleted. */
-  purgeContact(id: string): Promise<void>;
+  purgeContact(id: string, vaultId?: string | null): Promise<void>;
   /** Permanently delete everything in Recently Deleted; returns how many. */
   emptyTrash(): Promise<number>;
-  scanNotes(id: string): Promise<NoteScan>;
-  extractCredential(id: string, suggestion: CredentialSuggestion): Promise<Contact>;
+  scanNotes(id: string, vaultId?: string | null): Promise<NoteScan>;
+  extractCredential(id: string, suggestion: CredentialSuggestion, vaultId?: string | null): Promise<Contact>;
   /** Replace passwords already saved as Logins that still sit in the notes with "[moved to Login: …]". */
-  cleanMovedSecrets(id: string): Promise<Contact>;
+  cleanMovedSecrets(id: string, vaultId?: string | null): Promise<Contact>;
   generatePassword(length: number, symbols: boolean): Promise<string>;
   /** Copies text and clears the clipboard after `clearAfterSecs` if unchanged. */
   copySecret(text: string, clearAfterSecs: number): Promise<void>;
@@ -101,9 +102,9 @@ export interface Backend {
    * A stored login password (or previous password, `historyIndex` oldest first).
    * Fails with "SECRET_AUTH_REQUIRED" until access is confirmed — use `withSecretAuth`.
    */
-  revealLoginPassword(contactId: string, loginId: string, historyIndex: number | null): Promise<string>;
+  revealLoginPassword(contactId: string, loginId: string, historyIndex: number | null, vaultId?: string | null): Promise<string>;
   /** Copy a stored login password on the Rust side (auto-cleared). Same gate as `revealLoginPassword`. */
-  copyLoginPassword(contactId: string, loginId: string, historyIndex: number | null, clearAfterSecs: number): Promise<void>;
+  copyLoginPassword(contactId: string, loginId: string, historyIndex: number | null, clearAfterSecs: number, vaultId?: string | null): Promise<void>;
   /** Open a Login's website in the default browser (http/https only). */
   openUrl(url: string): Promise<void>;
   /** Password or passphrase using the "⚙ Options" rules. */
@@ -125,7 +126,16 @@ export interface Backend {
     includeNotes: boolean,
     includeLogins: boolean,
     keepCopy: boolean,
+    vaultId?: string | null,
   ): Promise<TransferResult>;
+  /** Other vaults on this device that can be linked into the open vault. */
+  linkTargets(): Promise<LinkTarget[]>;
+  /** Verify the other vault's master password and link it. */
+  linkVault(path: string, password: string): Promise<VaultInfo>;
+  /** Stop showing a linked vault inline. Neither vault is deleted. */
+  unlinkVault(vaultId: string): Promise<VaultInfo>;
+  /** Re-enter a linked vault's master password after auto-unlock failed. */
+  relinkVault(vaultId: string, password: string): Promise<VaultInfo>;
   /** Ask where to save, then write an encrypted backup. Returns the path or null if cancelled. */
   exportBackup(suggestedName: string): Promise<string | null>;
   /** Quick Unlock status of a vault file, or of the open vault when `path` is null. */
@@ -224,16 +234,16 @@ function createTauriBackend(): Backend {
     verifyVaultPassword: (password) => call("verify_vault_password", { password }),
     deleteVault: (password) => call("delete_vault", { password }),
     listContacts: (query, letter) => call("list_contacts", { query, letter }),
-    getContact: (id) => call("get_contact", { id }),
+    getContact: (id, vaultId) => call("get_contact", { id, vaultId: vaultId ?? null }),
     saveContact: (contact) => call("save_contact", { contact }),
-    trashContact: (id) => call("trash_contact", { id }),
-    restoreContact: (id) => call("restore_contact", { id }),
+    trashContact: (id, vaultId) => call("trash_contact", { id, vaultId: vaultId ?? null }),
+    restoreContact: (id, vaultId) => call("restore_contact", { id, vaultId: vaultId ?? null }),
     listTrashed: () => call("list_trashed"),
-    purgeContact: (id) => call("purge_contact", { id }),
+    purgeContact: (id, vaultId) => call("purge_contact", { id, vaultId: vaultId ?? null }),
     emptyTrash: () => call("empty_trash"),
-    scanNotes: (id) => call("scan_notes", { id }),
-    extractCredential: (id, suggestion) => call("extract_credential", { id, suggestion }),
-    cleanMovedSecrets: (id) => call("clean_moved_secrets", { id }),
+    scanNotes: (id, vaultId) => call("scan_notes", { id, vaultId: vaultId ?? null }),
+    extractCredential: (id, suggestion, vaultId) => call("extract_credential", { id, suggestion, vaultId: vaultId ?? null }),
+    cleanMovedSecrets: (id, vaultId) => call("clean_moved_secrets", { id, vaultId: vaultId ?? null }),
     generatePassword: (length, symbols) => call("generate_password", { length, symbols }),
     copySecret: (text, clearAfterSecs) => call("copy_secret", { text, clearAfterSecs }),
     getLockSettings: () => call("get_lock_settings"),
@@ -241,16 +251,20 @@ function createTauriBackend(): Backend {
     getSecretAuthStatus: () => call("get_secret_auth_status"),
     authorizeSecretAccess: (loginId, action, password, pin) =>
       call("authorize_secret_access", { id: loginId, action, password: password ?? null, pin: pin ?? null }),
-    revealLoginPassword: (contactId, loginId, historyIndex) =>
-      call("reveal_login_password", { contactId, loginId, historyIndex }),
-    copyLoginPassword: (contactId, loginId, historyIndex, clearAfterSecs) =>
-      call("copy_login_password", { contactId, loginId, historyIndex, clearAfterSecs }),
+    revealLoginPassword: (contactId, loginId, historyIndex, vaultId) =>
+      call("reveal_login_password", { contactId, loginId, historyIndex, vaultId: vaultId ?? null }),
+    copyLoginPassword: (contactId, loginId, historyIndex, clearAfterSecs, vaultId) =>
+      call("copy_login_password", { contactId, loginId, historyIndex, clearAfterSecs, vaultId: vaultId ?? null }),
     openUrl: (url) => call("open_url", { url }),
     generatePasswordWith: (options) => call("generate_password_with", { options }),
     totpCode: (secret) => call("totp_code", { secret }),
     shareTargets: () => call("share_targets"),
-    shareContact: (id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy) =>
-      call("share_contact", { id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy }),
+    shareContact: (id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy, vaultId) =>
+      call("share_contact", { id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy, vaultId: vaultId ?? null }),
+    linkTargets: () => call("link_targets"),
+    linkVault: (path, password) => call("link_vault", { path, password }),
+    unlinkVault: (vaultId) => call("unlink_vault", { vaultId }),
+    relinkVault: (vaultId, password) => call("relink_vault", { vaultId, password }),
     exportBackup: async (suggestedName) => {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const dest = await save({

@@ -121,6 +121,8 @@ export interface Contact {
   shared_links?: SharedRecordLink[];
   /** When the contact was moved to Recently Deleted (ms since epoch); absent/null = active. */
   deleted_at?: number | null;
+  /** Vault this contact lives in (set by the backend; not stored in the record). */
+  vault_id?: string;
   updated_at: number;
   device_id: string;
 }
@@ -142,6 +144,23 @@ export interface ContactSummary {
   /** Set when the contact is in Recently Deleted (ms since epoch). */
   deleted_at: number | null;
   snippet: string | null;
+  /** Vault this contact lives in. */
+  vault_id?: string;
+  /** Display name of a linked vault; empty for contacts in the open vault. */
+  vault_name?: string;
+  /** True when the contact lives in a linked vault. */
+  linked?: boolean;
+}
+
+/** Stable UI key so two vaults can never collide on contact id. */
+export function contactKey(c: { id: string; vault_id?: string | null }): string {
+  return c.vault_id ? `${c.vault_id}:${c.id}` : c.id;
+}
+
+export function parseContactKey(key: string): { vaultId: string | null; id: string } {
+  const i = key.indexOf(":");
+  if (i < 0) return { vaultId: null, id: key };
+  return { vaultId: key.slice(0, i), id: key.slice(i + 1) };
 }
 
 export type Confidence = "low" | "medium" | "high";
@@ -207,6 +226,29 @@ export interface VaultInfo {
   sync_rejected: number;
   /** Stored records this device could not load; kept untouched, shown as a warning. */
   quarantined: QuarantinedRecord[];
+  /** Linked shared vaults shown inline in this vault's contact list. */
+  linked_vaults?: LinkedVaultView[];
+  /** Linked vaults that could not be opened on this device. */
+  link_notices?: LinkNotice[];
+}
+
+export interface LinkedVaultView {
+  vault_id: string;
+  name: string;
+  unlocked: boolean;
+}
+
+export interface LinkNotice {
+  target_vault_id: string;
+  display_name: string;
+  problem: "missing_file" | "unlock_failed";
+  message: string;
+}
+
+export interface LinkTarget {
+  vault_id: string;
+  path: string;
+  label: string;
 }
 
 /** A stored record this device could not load (damaged, or a record type from a newer rContact). */

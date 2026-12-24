@@ -8,6 +8,10 @@ There is no password recovery. Nobody can recover the vault without its master p
 
 rContact selects the vault you opened last. If that vault was removed or moved, it selects the first vault in the list. Pick the vault you want from the **Vault** list.
 
+## A linked vault's contacts are missing
+
+Your vault still opens. If the shared vault is not on this device yet, add it (sync it, or open its file), then unlock again. If its master password changed, use **Re-enter password** on the notice, or **Unlink** if you no longer want it in this list. See [Linking a shared vault](vaults.md#linking-a-shared-vault).
+
 ## Quick search doesn't jump while I type
 
 That is intended. Type the letters, then press **Enter** to jump. See [Quick search](contact-list.md#quick-search-click-type-enter-desktop).

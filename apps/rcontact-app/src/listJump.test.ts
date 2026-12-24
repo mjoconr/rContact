@@ -34,6 +34,16 @@ const list = [
   mk("Zed Co", "Mary Ann", "O'Neil"),
 ];
 
+test("quick search walks the combined list, including linked-vault contacts", () => {
+  const combined = [
+    { ...mk("Acme", "Alice", "Nguyen"), id: "c1", vault_id: "company", vault_name: "Company Vault", linked: true },
+    { ...mk("Home Co", "Bob", "Baker"), id: "p1", vault_id: "personal" },
+  ];
+  assert.equal(findJumpMatch(combined, "company", "ac"), 0);
+  assert.equal(findJumpMatch(combined, "name", "nguyen"), 0);
+  assert.equal(findJumpMatch(combined, "name", "baker"), 1);
+});
+
 test("company field: case-insensitive prefix match, first row in list order", () => {
   assert.equal(findJumpMatch(list, "company", "w"), 2);
   assert.equal(findJumpMatch(list, "company", "WOOL"), 2);

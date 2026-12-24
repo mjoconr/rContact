@@ -6,7 +6,8 @@
 // its vault list file and starts on it.
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorText } from "../api";
-import type { KnownVaults, VaultFile, VaultInfo } from "../types";
+import type { KnownVaults, LinkTarget, VaultFile, VaultInfo } from "../types";
+import { Field } from "./Field";
 import { vaultMenu, vaultMenuAction } from "../vaultMenu";
 
 /** The vault list (including removed vaults) and which one to select first, reloadable after changes. */
@@ -95,12 +96,35 @@ export function VaultManager(p: {
   onRenamedOpen?: (v: VaultInfo) => void;
   onNew?: () => void;
   onOpenExisting?: () => void;
+  /** The unlocked vault, when linking is available (Settings → Vaults and Manage Vaults). */
+  openVault?: VaultInfo | null;
+  /** After link / unlink / re-unlock, so the contact list can refresh. */
+  onLinked?: (v: VaultInfo) => void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [label, setLabel] = useState("");
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [linkTargets, setLinkTargets] = useState<LinkTarget[] | null>(null);
+  const [linkPath, setLinkPath] = useState("");
+  const [linkPw, setLinkPw] = useState("");
+  const [relinkId, setRelinkId] = useState<string | null>(null);
+  const [relinkPw, setRelinkPw] = useState("");
+
+  useEffect(() => {
+    if (!p.openVault) {
+      setLinkTargets(null);
+      return;
+    }
+    backend
+      .linkTargets()
+      .then((t) => {
+        setLinkTargets(t);
+        setLinkPath((cur) => (t.some((x) => x.path === cur) ? cur : t[0]?.path ?? ""));
+      })
+      .catch((e) => setErr(errorText(e)));
+  }, [p.openVault?.vault_id, p.openVault?.linked_vaults]);
   const all = p.known?.vaults ?? [];
   const visible = all.filter((v) => !v.hidden);
   const removed = all.filter((v) => v.hidden);
@@ -246,6 +270,107 @@ export function VaultManager(p: {
             ))}
           </ul>
         </>
+      )}
+      {p.openVault && (
+        <div className="linked-vaults">
+          <h4>Linked shared vaults</h4>
+          <p className="hint">
+            Link another vault on this device, such as a Company Vault, so its contacts appear in this vault's list. Each
+            vault keeps its own master password. The linked vault's key is stored encrypted inside this vault.
+          </p>
+          {(p.openVault.linked_vaults ?? []).length > 0 && (
+            <ul className="vault-list">
+              {(p.openVault.linked_vaults ?? []).map((lv) => (
+                <li key={lv.vault_id}>
+                  <div className="vault-row">
+                    <div className="vault-main">
+                      <b>{lv.name}</b>
+                      <span className="vault-tag">{lv.unlocked ? "Shown in this list" : "Not unlocked"}</span>
+                    </div>
+                    <div className="vault-actions">
+                      {!lv.unlocked && (
+                        <button onClick={() => setRelinkId(lv.vault_id)} disabled={busy}>
+                          Re-enter password…
+                        </button>
+                      )}
+                      <button
+                        className="danger-outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(async () => {
+                            const v = await backend.unlinkVault(lv.vault_id);
+                            p.onLinked?.(v);
+                          })
+                        }
+                      >
+                        Unlink
+                      </button>
+                    </div>
+                  </div>
+                  {relinkId === lv.vault_id && (
+                    <form
+                      className="vault-rename"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void act(async () => {
+                          const v = await backend.relinkVault(lv.vault_id, relinkPw);
+                          setRelinkId(null);
+                          setRelinkPw("");
+                          p.onLinked?.(v);
+                        });
+                      }}
+                    >
+                      <Field label={`${lv.name} master password`} type="password" value={relinkPw} onChange={setRelinkPw} autoComplete="off" />
+                      <button className="primary" type="submit" disabled={busy || !relinkPw}>
+                        Unlock linked vault
+                      </button>
+                      <button type="button" onClick={() => setRelinkId(null)}>
+                        Cancel
+                      </button>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {(p.openVault.link_notices ?? []).map((n) => (
+            <p key={n.target_vault_id} className="banner warn">
+              {n.message}
+            </p>
+          ))}
+          {linkTargets && linkTargets.length === 0 && (p.openVault.linked_vaults ?? []).length === 0 && (
+            <p className="muted">There is no other vault on this device to link yet.</p>
+          )}
+          {linkTargets && linkTargets.length > 0 && (
+            <form
+              className="link-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!linkPath || !linkPw) return;
+                void act(async () => {
+                  const v = await backend.linkVault(linkPath, linkPw);
+                  setLinkPw("");
+                  p.onLinked?.(v);
+                });
+              }}
+            >
+              <label className="field">
+                <span className="field-label">Link a vault</span>
+                <select value={linkPath} onChange={(e) => setLinkPath(e.target.value)} aria-label="Vault to link">
+                  {linkTargets.map((t) => (
+                    <option key={t.path} value={t.path}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Field label="That vault's master password" type="password" value={linkPw} onChange={setLinkPw} autoComplete="off" />
+              <button className="primary" type="submit" disabled={busy || !linkPath || !linkPw}>
+                Link vault
+              </button>
+            </form>
+          )}
+        </div>
       )}
       {err && <p className="error">{err}</p>}
       {(p.onNew || p.onOpenExisting) && (

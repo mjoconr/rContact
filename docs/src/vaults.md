@@ -43,6 +43,23 @@ Picking another vault **locks** the current vault and takes you to the unlock sc
 - **Rename** changes the name. Renaming the **open** vault changes the vault's own name, and the new name syncs to your other devices. Renaming any other vault only changes the name shown on this device.
 - **Remove…** takes the vault off the list. **The file is not deleted.** A vault in rContact's own folder moves to **Removed from the list**, where **Show Again** brings it back. A vault added from elsewhere is simply forgotten; add it again with **Open Existing Vault…**.
 
+## Linking a shared vault
+
+If several people share a vault, for example a **Company Vault**, you can **link** it to the vault you have open. Its contacts then appear in your contact list, mixed in with your own, and each shared contact shows a small badge with the linked vault's name.
+
+1. Open your own vault.
+2. Open **Settings → Vaults** or **Manage Vaults**.
+3. Under **Linked shared vaults**, pick the other vault and type **that vault's** master password once.
+4. Press **Link vault**.
+
+rContact checks the password, then stores the linked vault's key **encrypted** inside your vault. Your vault's own key is never given to the linked vault. The link (which vault, its name, and the wrapped key) syncs with your vault, so your other devices pick it up too. Each device still needs the linked vault's file (or a synced copy of it) before those contacts can open.
+
+A vault cannot be linked to itself, and rContact refuses a link that would make a loop.
+
+**Unlink** stops showing the shared contacts in this list. Neither vault is deleted, and no contacts are removed.
+
+When you unlock your vault, linked vaults on this device unlock with it. If a linked vault is missing on this device, or its password no longer opens it, your vault still opens. A notice explains the problem and offers **Re-enter password** or **Unlink**. Locking or switching vaults locks the linked vaults as well.
+
 ## Locking
 
 - Press the **lock** button in the top bar to lock the vault now.

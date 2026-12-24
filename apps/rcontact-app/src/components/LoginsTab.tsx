@@ -124,6 +124,7 @@ function loadOptions(): PasswordOptions {
 function PasswordHistory(props: {
   history: PasswordHistoryEntry[];
   contactId: string | null;
+  vaultId?: string | null;
   loginId: string;
   copy: (text: string, what: string) => void;
   notify: (msg: string) => void;
@@ -140,7 +141,7 @@ function PasswordHistory(props: {
       if (isMaskedPassword(h.password)) {
         if (!props.contactId) return;
         const cid = props.contactId;
-        const v = await withSecretAuth(props.loginId, "show", () => backend.revealLoginPassword(cid, props.loginId, i));
+        const v = await withSecretAuth(props.loginId, "show", () => backend.revealLoginPassword(cid, props.loginId, i, props.vaultId));
         if (v === null) return;
         value = v;
       }
@@ -155,7 +156,7 @@ function PasswordHistory(props: {
     if (!props.contactId) return;
     const cid = props.contactId;
     try {
-      const done = await withSecretAuth(props.loginId, "copy", () => backend.copyLoginPassword(cid, props.loginId, i, CLEAR_SECS));
+      const done = await withSecretAuth(props.loginId, "copy", () => backend.copyLoginPassword(cid, props.loginId, i, CLEAR_SECS, props.vaultId));
       if (done !== null) props.notify(`Password copied — clipboard clears in ${CLEAR_SECS} seconds`);
     } catch (e) {
       props.notify(errorText(e));
@@ -263,6 +264,7 @@ function LoginCard(props: {
   cred: CredentialEntry;
   /** Id of the saved contact (null while it is new): stored passwords are fetched from it. */
   contactId: string | null;
+  vaultId?: string | null;
   onChange: (c: CredentialEntry) => void;
   onRemove: () => void;
   notify: (msg: string) => void;
@@ -291,7 +293,7 @@ function LoginCard(props: {
     if (!props.contactId) return;
     const cid = props.contactId;
     try {
-      const v = await withSecretAuth(c.id, "show", () => backend.revealLoginPassword(cid, c.id, null));
+      const v = await withSecretAuth(c.id, "show", () => backend.revealLoginPassword(cid, c.id, null, props.vaultId));
       if (v === null) return;
       setRevealed(v);
       setShow(true);
@@ -307,7 +309,7 @@ function LoginCard(props: {
     if (!props.contactId) return;
     const cid = props.contactId;
     try {
-      const done = await withSecretAuth(c.id, "copy", () => backend.copyLoginPassword(cid, c.id, null, CLEAR_SECS));
+      const done = await withSecretAuth(c.id, "copy", () => backend.copyLoginPassword(cid, c.id, null, CLEAR_SECS, props.vaultId));
       if (done !== null) props.notify(`Password copied — clipboard clears in ${CLEAR_SECS} seconds`);
     } catch (e) {
       props.notify(errorText(e));
@@ -457,7 +459,7 @@ function LoginCard(props: {
       </div>
       {showOptions && <PasswordOptionsPanel onUse={usePassword} notify={props.notify} />}
       {showHistory && history.length > 0 && (
-        <PasswordHistory history={history} contactId={props.contactId} loginId={c.id} copy={copy} notify={props.notify} />
+        <PasswordHistory history={history} contactId={props.contactId} vaultId={props.vaultId} loginId={c.id} copy={copy} notify={props.notify} />
       )}
       {totpOn && <TotpPanel secret={c.totp_secret ?? ""} setSecret={(s) => set({ totp_secret: s })} copy={copy} />}
       {ask && (
@@ -575,6 +577,7 @@ export function LoginsTab(props: {
           key={c.id}
           cred={c}
           contactId={props.isNew ? null : draft.id}
+          vaultId={draft.vault_id}
           onChange={(nc) => update(i, nc)}
           onRemove={() => setRemoveIndex(i)}
           notify={props.notify}

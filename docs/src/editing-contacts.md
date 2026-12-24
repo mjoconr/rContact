@@ -5,7 +5,7 @@
 ## Opening and creating contacts
 
 - Click a contact in the list to open it. On a phone, tap it, and use **‹ Back** to return to the list.
-- Press **New** to create a contact. Fill in the details and press **Save**.
+- Press **New** to create a contact. Fill in the details and press **Save**. New contacts are saved in the vault you have open. If a linked vault is unlocked, a **Save into** list lets you save the new contact straight into that shared vault instead.
 
 ## The tabs
 
@@ -55,3 +55,5 @@ Open a contact and press **⇪ Move…** to move it into another vault, for exam
 3. Press **Move Contact**.
 
 The contact is written into the other vault first and only then removed from this one. Tick **Keep a copy in this vault** to keep it here as well and link the two copies (the button becomes **Copy Contact**). Contacts with a linked copy show a small **Shared** badge.
+
+If the destination vault is [linked](vaults.md#linking-a-shared-vault), you do not need to type its password again, and the contact stays in this list under that vault's badge. Opening, editing or deleting a shared contact writes to the vault it lives in. Delete moves it to **that** vault's Recently Deleted.

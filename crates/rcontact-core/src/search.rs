@@ -35,6 +35,15 @@ pub struct ContactSummary {
     pub deleted_at: Option<i64>,
     /// Short context for search matches (secrets masked).
     pub snippet: Option<String>,
+    /// Vault this contact lives in (always set in a combined list).
+    #[serde(default)]
+    pub vault_id: String,
+    /// Display name of a linked vault; empty for contacts in the open vault.
+    #[serde(default)]
+    pub vault_name: String,
+    /// `true` when the contact lives in a linked vault, not the open one.
+    #[serde(default)]
+    pub linked: bool,
 }
 
 struct Entry {
@@ -132,7 +141,52 @@ pub fn summarize(c: &Contact) -> ContactSummary {
         shared_count: c.shared_links.len(),
         deleted_at: c.deleted_at,
         snippet: None,
+        vault_id: String::new(),
+        vault_name: String::new(),
+        linked: false,
     }
+}
+
+/// Sort key matching [`Contact::sort_key`]: company, else last name, else first.
+pub fn summary_sort_key(s: &ContactSummary) -> String {
+    for x in [&s.company, &s.last_name, &s.first_name] {
+        let t = x.trim();
+        if !t.is_empty() {
+            return t.to_lowercase();
+        }
+    }
+    String::new()
+}
+
+/// Merge already-filtered lists from several vaults and sort them together.
+pub fn merge_sorted(mut hits: Vec<ContactSummary>) -> Vec<ContactSummary> {
+    let ci = |s: &str| s.trim().to_lowercase();
+    hits.sort_by(|a, b| {
+        summary_sort_key(a)
+            .cmp(&summary_sort_key(b))
+            .then_with(|| ci(&a.last_name).cmp(&ci(&b.last_name)))
+            .then_with(|| ci(&a.first_name).cmp(&ci(&b.first_name)))
+            .then_with(|| a.vault_id.cmp(&b.vault_id))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    hits
+}
+
+/// Stamp vault identity onto a summary from one vault's search index.
+pub fn tag_summary(
+    mut s: ContactSummary,
+    vault_id: &str,
+    vault_name: &str,
+    linked: bool,
+) -> ContactSummary {
+    s.vault_id = vault_id.to_string();
+    s.vault_name = if linked {
+        vault_name.to_string()
+    } else {
+        String::new()
+    };
+    s.linked = linked;
+    s
 }
 
 fn snippet(field: &str, text_lower: &str, pos: usize, len: usize) -> String {

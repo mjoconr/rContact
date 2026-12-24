@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { JUMP_IDLE_MS, fieldForColumn, jumpKeyAction, findJumpMatch, type JumpColumn } from "../listJump";
-import type { ContactSummary } from "../types";
+import { contactKey, type ContactSummary } from "../types";
 import { MODAL_SELECTOR } from "./SearchBox";
 
 export const LETTERS = ["All", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""), "#"];
@@ -37,6 +37,15 @@ function SharedBadge({ c }: { c: ContactSummary }) {
   );
 }
 
+function VaultBadge({ c }: { c: ContactSummary }) {
+  if (!c.linked || !c.vault_name) return null;
+  return (
+    <span className="vault-badge" title={`This contact lives in ${c.vault_name}`}>
+      {c.vault_name}
+    </span>
+  );
+}
+
 /** Small magnifier for the type-to-jump pill. */
 function MagnifierIcon() {
   return (
@@ -61,7 +70,7 @@ export function ContactTable(props: {
   onSelect: (id: string) => void;
 }) {
   // Keep the selected row visible (after Enter in the search box, or arrow-key moves).
-  const firstId = props.contacts[0]?.id ?? "";
+  const firstId = props.contacts[0] ? contactKey(props.contacts[0]) : "";
   useEffect(() => {
     document.querySelector("table.contacts tr.selected")?.scrollIntoView({ block: "nearest" });
   }, [props.selectedId, firstId]);
@@ -100,7 +109,7 @@ export function ContactTable(props: {
     const typed = bufRef.current;
     const i = findJumpMatch(props.contacts, fieldForColumn(colRef.current), typed);
     endJump();
-    if (i >= 0 && props.contacts[i].id !== props.selectedId) props.onSelect(props.contacts[i].id);
+    if (i >= 0 && contactKey(props.contacts[i]) !== props.selectedId) props.onSelect(contactKey(props.contacts[i]));
   };
 
   // Which column was clicked decides what typing matches (the number and key columns keep the last choice).
@@ -138,7 +147,7 @@ export function ContactTable(props: {
       endJump();
       return;
     }
-    const i = props.contacts.findIndex((c) => c.id === props.selectedId);
+    const i = props.contacts.findIndex((c) => contactKey(c) === props.selectedId);
     let j: number;
     if (e.key === "ArrowDown") j = Math.min(props.contacts.length - 1, i + 1);
     else if (e.key === "ArrowUp") j = Math.max(0, i < 0 ? 0 : i - 1);
@@ -147,7 +156,7 @@ export function ContactTable(props: {
     else return;
     e.preventDefault();
     endJump();
-    if (j !== i) props.onSelect(props.contacts[j].id);
+    if (j !== i) props.onSelect(contactKey(props.contacts[j]));
   };
 
   const field = fieldForColumn(jump.col);
@@ -183,15 +192,16 @@ export function ContactTable(props: {
         <tbody>
           {props.contacts.map((c, i) => (
             <tr
-              key={c.id}
-              className={`${i % 2 ? "odd" : "even"} ${props.selectedId === c.id ? "selected" : ""}`}
-              onClick={(e) => onRowClick(e, c.id)}
+              key={contactKey(c)}
+              className={`${i % 2 ? "odd" : "even"} ${props.selectedId === contactKey(c) ? "selected" : ""}`}
+              onClick={(e) => onRowClick(e, contactKey(c))}
               title={c.snippet ?? undefined}
             >
               <td className="num">{c.row_num ?? i + 1}</td>
               <td data-col="company">
                 {c.company}
                 {c.is_conflict_copy && <span className="tag">conflict copy</span>}
+                <VaultBadge c={c} />
               </td>
               <td data-col="last">{c.last_name}</td>
               <td data-col="first">
@@ -215,13 +225,14 @@ export function MobileList(props: { contacts: ContactSummary[]; onSelect: (id: s
   return (
     <ul className="mobile-list">
       {props.contacts.map((c) => (
-        <li key={c.id}>
-          <button onClick={() => props.onSelect(c.id)}>
+        <li key={contactKey(c)}>
+          <button onClick={() => props.onSelect(contactKey(c))}>
             <span className="ml-main">
               <span className="ml-name">{c.display_name || "(no name)"}</span>
               {c.company && c.display_name !== c.company && <span className="ml-sub">{c.company}</span>}
               {c.snippet && <span className="ml-snippet">{c.snippet}</span>}
             </span>
+            <VaultBadge c={c} />
             <SharedBadge c={c} />
             <KeyBadge c={c} />
             <span className="chev">›</span>

@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-const tests = ["spelling.test", "addressLookup.ui.test"];
+const tests = ["spelling.test", "addressLookup.ui.test", "linkedVaults.ui.test"];
 const out = resolve(".test-build");
 rmSync(out, { recursive: true, force: true });
 const run = (cmd, args) => {

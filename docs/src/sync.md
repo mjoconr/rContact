@@ -33,6 +33,8 @@ Once sync is set up, rContact syncs automatically: shortly after unlocking, a fe
 
 While a vault is unlocked, changes made on another device usually appear within a second or two. Coming back to the app also syncs straight away.
 
+Syncing a vault also syncs every unlocked [linked vault](vaults.md#linking-a-shared-vault), each with its own sync settings. A contact someone else adds to a shared vault appears in your combined list after that sync. rVaultSync does not need a separate setting for this: the link is stored as ordinary encrypted records inside your own vault.
+
 ## Conflicts
 
 Offline edits merge field by field, so a phone changed on the PC and a note changed on the iPhone are both kept. If the **same** field changed on both, the newer edit wins and the other version is kept as a "conflict copy" contact. If the same login changed on both, both passwords are kept as separate logins.

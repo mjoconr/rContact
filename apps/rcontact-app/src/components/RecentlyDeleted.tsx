@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorText } from "../api";
 import type { ContactSummary } from "../types";
-import { TRASH_RETENTION_DAYS, trashAge } from "../types";
+import { contactKey, TRASH_RETENTION_DAYS, trashAge } from "../types";
 import type { ConfirmRequest } from "./ConfirmDialog";
 import { Modal } from "./Modal";
 
@@ -40,7 +40,7 @@ export function RecentlyDeleted(props: {
 
   const restore = async (c: ContactSummary) => {
     try {
-      await backend.restoreContact(c.id);
+      await backend.restoreContact(c.id, c.vault_id);
       await reload();
       onChanged(`Restored "${nameOf(c)}"`);
     } catch (e) {
@@ -60,7 +60,7 @@ export function RecentlyDeleted(props: {
       danger: true,
       onConfirm: async () => {
         try {
-          await backend.purgeContact(c.id);
+          await backend.purgeContact(c.id, c.vault_id);
           await reload();
           onChanged(`Permanently deleted "${nameOf(c)}"`);
         } catch (e) {
@@ -105,9 +105,10 @@ export function RecentlyDeleted(props: {
           {items.map((c) => {
             const age = trashAge(c.deleted_at);
             return (
-              <li key={c.id} className="trash-row">
+              <li key={contactKey(c)} className="trash-row">
                 <div className="trash-info">
                   <span className="trash-name">{nameOf(c)}</span>
+                  {c.linked && c.vault_name && <span className="vault-badge">{c.vault_name}</span>}
                   {c.company && c.display_name !== c.company && <span className="trash-company">{c.company}</span>}
                   <span className="trash-age">
                     {age.ago} · {age.left}

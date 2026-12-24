@@ -273,6 +273,12 @@ pub struct Contact {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<i64>,
 
+    /// Runtime only: which vault this contact was loaded from. Never stored
+    /// in the encrypted record (stripped on save). Lets the UI tell contacts
+    /// from linked vaults apart even if two vaults ever reused an id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vault_id: String,
+
     // --- sync metadata (also stored in clear in the envelope header) ---
     pub updated_at: i64,
     pub device_id: String,
@@ -338,6 +344,41 @@ pub struct VaultMeta {
     pub device_id: String,
 }
 
+/// A link from this vault to another vault on the user's devices.
+///
+/// The linked vault's data key is stored **wrapped** (encrypted with this
+/// vault's own data key). The record itself is encrypted like every other
+/// vault record, so the wrapped key never sits in plaintext on disk and the
+/// main vault's key is never given to the linked vault.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, zeroize::Zeroize)]
+#[serde(default)]
+pub struct VaultLink {
+    pub target_vault_id: String,
+    pub display_name: String,
+    /// Base64 of the linked vault's data key, encrypted with this vault's key.
+    pub wrapped_key: String,
+    pub linked_at: i64,
+    pub updated_at: i64,
+    pub device_id: String,
+}
+
+impl std::fmt::Debug for VaultLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultLink")
+            .field("target_vault_id", &self.target_vault_id)
+            .field("display_name", &self.display_name)
+            .field("wrapped_key", &"<redacted>")
+            .field("linked_at", &self.linked_at)
+            .finish()
+    }
+}
+
+/// Record id of the link to `target_vault_id`. Deterministic so two devices
+/// that link the same vault update one record instead of creating duplicates.
+pub fn link_record_id(target_vault_id: &str) -> String {
+    format!("__link__{target_vault_id}")
+}
+
 /// What is stored (encrypted) in one vault record.
 ///
 /// On the wire this is `{"kind": "<kind>", "data": {...}}`. Kinds this
@@ -349,6 +390,7 @@ pub struct VaultMeta {
 pub enum RecordPayload {
     Contact(Contact),
     Meta(VaultMeta),
+    VaultLink(VaultLink),
     /// A record kind this version of rContact does not understand.
     Unknown {
         kind: String,
@@ -362,6 +404,7 @@ impl RecordPayload {
         match self {
             Self::Contact(_) => "contact",
             Self::Meta(_) => "meta",
+            Self::VaultLink(_) => "vault_link",
             Self::Unknown { kind, .. } => kind,
         }
     }
@@ -385,6 +428,11 @@ impl Serialize for RecordPayload {
                 data: m,
             }
             .serialize(s),
+            Self::VaultLink(l) => Wire {
+                kind: "vault_link",
+                data: l,
+            }
+            .serialize(s),
             Self::Unknown { kind, data } => Wire { kind, data }.serialize(s),
         }
     }
@@ -403,6 +451,9 @@ impl<'de> Deserialize<'de> for RecordPayload {
         Ok(match w.kind.as_str() {
             "contact" => Self::Contact(serde_json::from_value(w.data).map_err(D::Error::custom)?),
             "meta" => Self::Meta(serde_json::from_value(w.data).map_err(D::Error::custom)?),
+            "vault_link" => {
+                Self::VaultLink(serde_json::from_value(w.data).map_err(D::Error::custom)?)
+            }
             _ => Self::Unknown {
                 kind: w.kind,
                 data: w.data,
@@ -437,6 +488,16 @@ mod record_payload_tests {
         let j = serde_json::to_value(&m).unwrap();
         assert_eq!(j["kind"], "meta");
         assert_eq!(serde_json::from_value::<RecordPayload>(j).unwrap(), m);
+
+        let l = RecordPayload::VaultLink(VaultLink {
+            target_vault_id: "abc".into(),
+            display_name: "Company Vault".into(),
+            wrapped_key: "d3JhcHBlZA==".into(),
+            ..Default::default()
+        });
+        let j = serde_json::to_value(&l).unwrap();
+        assert_eq!(j["kind"], "vault_link");
+        assert_eq!(serde_json::from_value::<RecordPayload>(j).unwrap(), l);
     }
 
     #[test]
