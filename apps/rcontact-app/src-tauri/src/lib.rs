@@ -15,6 +15,7 @@
 //!   [`SECRET_AUTH_REQUIRED`] until `authorize_secret_access` succeeds.
 
 mod address_lookup;
+mod linked_session;
 mod live_sync;
 mod pairing;
 mod quick_unlock;
@@ -142,6 +143,12 @@ const MIN_NEW_PASSWORD_CHARS: usize = 8;
 
 struct AppState {
     vault: Mutex<Option<Vault>>,
+    /// Linked shared vaults unlocked with the main vault (zeroized on lock).
+    /// A std mutex so the main vault's tokio guard can be held while reading
+    /// linked vaults without awaiting (Vault is not Sync).
+    linked: StdMutex<HashMap<String, Vault>>,
+    /// Linked vaults that could not be opened on this device.
+    link_notices: StdMutex<Vec<rcontact_core::links::LinkNotice>>,
     /// Data keys of *other* vaults unlocked during this session for "Share…",
     /// keyed by vault id. Zeroized and cleared whenever the main vault locks.
     share_keys: Mutex<HashMap<String, Zeroizing<Vec<u8>>>>,
@@ -167,6 +174,8 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             vault: Mutex::new(None),
+            linked: StdMutex::new(HashMap::new()),
+            link_notices: StdMutex::new(Vec::new()),
             share_keys: Mutex::new(HashMap::new()),
             last_activity: StdMutex::new(Instant::now()),
             clipboard_secret: StdMutex::new(None),
@@ -183,6 +192,12 @@ impl Default for AppState {
 impl AppState {
     async fn set_vault(&self, v: Vault) {
         self.live.stop(); // never keep watching the vault being replaced
+        if let Ok(mut g) = self.linked.lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = self.link_notices.lock() {
+            g.clear();
+        }
         self.share_keys.lock().await.clear();
         self.apply_lock_settings(&v.lock_settings().unwrap_or_default());
         self.with_secret_auth(SecretAuth::clear);
@@ -198,6 +213,12 @@ impl AppState {
         // (and can't make the lock wait for a network round trip).
         self.live.stop();
         *self.vault.lock().await = None;
+        if let Ok(mut g) = self.linked.lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = self.link_notices.lock() {
+            g.clear();
+        }
         self.share_keys.lock().await.clear();
         self.with_secret_auth(SecretAuth::clear);
         if let Ok(mut d) = self.unlocked_on.lock() {
@@ -345,6 +366,12 @@ struct VaultInfo {
     /// Stored records this device could not load (damaged, or a record type
     /// from a newer rContact). They are kept untouched; the UI warns about them.
     quarantined: Vec<rcontact_core::vault::QuarantinedRecord>,
+    /// Linked shared vaults (unlocked or not).
+    #[serde(default)]
+    linked_vaults: Vec<linked_session::LinkedVaultView>,
+    /// Linked vaults that could not be opened on this device.
+    #[serde(default)]
+    link_notices: Vec<rcontact_core::links::LinkNotice>,
 }
 
 #[derive(Serialize)]
@@ -371,7 +398,34 @@ fn info(v: &Vault) -> VaultInfo {
         has_sync: v.sync_config().ok().flatten().is_some(),
         sync_rejected: v.last_sync_rejected().unwrap_or(0),
         quarantined: v.quarantined_records().to_vec(),
+        linked_vaults: Vec::new(),
+        link_notices: Vec::new(),
     }
+}
+
+async fn session_info(state: &AppState) -> CmdResult<VaultInfo> {
+    let mut i = {
+        let g = state.vault.lock().await;
+        let v = g.as_ref().ok_or("Vault is locked")?;
+        info(v)
+    };
+    {
+        let g = state.vault.lock().await;
+        let v = g.as_ref().ok_or("Vault is locked")?;
+        let linked = state.linked.lock().unwrap();
+        i.contact_count = rcontact_core::links::combined_contact_count(v, &linked);
+        i.trash_count = rcontact_core::links::combined_trash_count(v, &linked);
+    }
+    i.has_sync = linked_session::any_sync_configured(state).await;
+    i.linked_vaults = linked_session::linked_views(state).await;
+    i.link_notices = linked_session::notices(state).await;
+    Ok(i)
+}
+
+async fn finish_unlock(app: &AppHandle, state: &AppState) -> CmdResult<VaultInfo> {
+    linked_session::unlock_linked_for_open_vault(app, state).await?;
+    live_sync::restart(app).await;
+    session_info(state).await
 }
 
 /// Permanently remove contacts that have sat in Recently Deleted for longer
@@ -657,7 +711,7 @@ async fn rename_known_vault(
                     return Err("Please give the vault a name.".into());
                 }
                 v.set_vault_name(&label).map_err(friendly)?;
-                Some(info(v))
+                Some(info(v)) // UI reloads vault_info after rename
             }
             _ => None,
         }
@@ -707,10 +761,10 @@ async fn create_vault(
     let v = blocking(move || Vault::create(&path, &name, &password))
         .await?
         .map_err(friendly)?;
-    let i = info(&v);
     state.set_vault(v).await;
-    remember_open(&app, &i);
     after_password_unlock(&app, &state).await;
+    let i = finish_unlock(&app, &state).await?;
+    remember_open(&app, &i);
     Ok(i)
 }
 
@@ -731,11 +785,10 @@ async fn open_vault(
     })
     .await?
     .map_err(friendly)?;
-    let i = info(&v);
     state.set_vault(v).await;
-    remember_open(&app, &i);
     after_password_unlock(&app, &state).await;
-    live_sync::restart(&app).await;
+    let i = finish_unlock(&app, &state).await?;
+    remember_open(&app, &i);
     Ok(i)
 }
 
@@ -754,7 +807,10 @@ fn touch_activity(state: State<'_, AppState>) {
 
 #[tauri::command]
 async fn vault_info(state: State<'_, AppState>) -> CmdResult<Option<VaultInfo>> {
-    Ok(state.vault.lock().await.as_ref().map(info))
+    if state.vault.lock().await.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(session_info(&state).await?))
 }
 
 #[tauri::command]
@@ -874,55 +930,136 @@ async fn list_contacts(
     query: String,
     letter: Option<String>,
 ) -> CmdResult<Vec<ContactSummary>> {
-    with_vault!(state, v => Ok(v.search(&query, letter.as_deref())))
+    state.touch();
+    linked_session::combined_list(&state, &query, letter.as_deref()).await
 }
 
 /// The contact with its login passwords masked ([`redact::PASSWORD_MASK`]);
 /// use `reveal_login_password` / `copy_login_password` for the real value.
 #[tauri::command]
-async fn get_contact(state: State<'_, AppState>, id: String) -> CmdResult<Contact> {
-    with_vault!(state, v => v.get_contact(&id).cloned().map(redact::redacted).ok_or_else(|| "Contact not found".to_string()))
+async fn get_contact(
+    state: State<'_, AppState>,
+    id: String,
+    vault_id: Option<String>,
+) -> CmdResult<Contact> {
+    state.touch();
+    let owner = linked_session::resolve_owner(&state, vault_id.as_deref(), &id).await?;
+    with_owner(&state, &owner, |v| {
+        v.get_contact(&id)
+            .cloned()
+            .map(|c| linked_session::stamp(redact::redacted(c), v.vault_id()))
+            .ok_or_else(|| "Contact not found".to_string())
+    })
+    .await
 }
 
 /// Save a contact from the UI. Passwords that still hold the mask keep their
 /// stored value (see [`rcontact_core::redact::restore_masked`]).
 #[tauri::command]
 async fn save_contact(state: State<'_, AppState>, contact: Contact) -> CmdResult<Contact> {
-    with_vault!(state, v => v.upsert_contact(contact).map(redact::redacted).map_err(friendly))
+    state.touch();
+    let owner = if contact.id.is_empty() {
+        if contact.vault_id.is_empty() {
+            state
+                .vault
+                .lock()
+                .await
+                .as_ref()
+                .map(|v| v.vault_id().to_string())
+                .ok_or("Vault is locked")?
+        } else {
+            linked_session::resolve_owner(&state, Some(&contact.vault_id), "").await?
+        }
+    } else {
+        linked_session::resolve_owner(&state, Some(&contact.vault_id), &contact.id).await?
+    };
+    with_owner(&state, &owner, |v| {
+        v.upsert_contact(contact)
+            .map(|c| linked_session::stamp(redact::redacted(c), v.vault_id()))
+            .map_err(friendly)
+    })
+    .await
 }
 
 /// The Delete button: moves the contact to Recently Deleted (restorable for
 /// 30 days). Nothing is permanently removed by this command.
 #[tauri::command]
-async fn trash_contact(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    with_vault!(state, v => v.trash_contact(&id).map_err(friendly))
+async fn trash_contact(
+    state: State<'_, AppState>,
+    id: String,
+    vault_id: Option<String>,
+) -> CmdResult<()> {
+    state.touch();
+    let owner = linked_session::resolve_owner(&state, vault_id.as_deref(), &id).await?;
+    with_owner(&state, &owner, |v| v.trash_contact(&id).map_err(friendly)).await
 }
 
 #[tauri::command]
-async fn restore_contact(state: State<'_, AppState>, id: String) -> CmdResult<Contact> {
-    with_vault!(state, v => v.restore_contact(&id).map(redact::redacted).map_err(friendly))
+async fn restore_contact(
+    state: State<'_, AppState>,
+    id: String,
+    vault_id: Option<String>,
+) -> CmdResult<Contact> {
+    state.touch();
+    let owner = linked_session::resolve_owner(&state, vault_id.as_deref(), &id).await?;
+    with_owner(&state, &owner, |v| {
+        v.restore_contact(&id)
+            .map(|c| linked_session::stamp(redact::redacted(c), v.vault_id()))
+            .map_err(friendly)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn list_trashed(state: State<'_, AppState>) -> CmdResult<Vec<ContactSummary>> {
-    with_vault!(state, v => v.list_trashed().map_err(friendly))
+    state.touch();
+    linked_session::combined_trashed(&state).await
 }
 
 /// Permanently delete one contact that is in Recently Deleted.
 #[tauri::command]
-async fn purge_contact(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    with_vault!(state, v => v.purge_contact(&id).map_err(friendly))
+async fn purge_contact(
+    state: State<'_, AppState>,
+    id: String,
+    vault_id: Option<String>,
+) -> CmdResult<()> {
+    state.touch();
+    let owner = linked_session::resolve_owner(&state, vault_id.as_deref(), &id).await?;
+    with_owner(&state, &owner, |v| v.purge_contact(&id).map_err(friendly)).await
 }
 
 /// Permanently delete everything in Recently Deleted; returns how many.
 #[tauri::command]
 async fn empty_trash(state: State<'_, AppState>) -> CmdResult<usize> {
-    with_vault!(state, v => v.empty_trash().map_err(friendly))
+    state.touch();
+    let mut n = with_owner(
+        &state,
+        &state
+            .vault
+            .lock()
+            .await
+            .as_ref()
+            .map(|v| v.vault_id().to_string())
+            .ok_or("Vault is locked")?,
+        |v| v.empty_trash().map_err(friendly),
+    )
+    .await?;
+    let ids: Vec<String> = state.linked.lock().unwrap().keys().cloned().collect();
+    for id in ids {
+        n += with_owner(&state, &id, |v| v.empty_trash().map_err(friendly)).await?;
+    }
+    Ok(n)
 }
 
 #[tauri::command]
-async fn scan_notes(state: State<'_, AppState>, id: String) -> CmdResult<NoteScan> {
-    with_vault!(state, v => v.scan_notes(&id).map_err(friendly))
+async fn scan_notes(
+    state: State<'_, AppState>,
+    id: String,
+    vault_id: Option<String>,
+) -> CmdResult<NoteScan> {
+    state.touch();
+    let owner = linked_session::resolve_owner(&state, vault_id.as_deref(), &id).await?;
+    with_owner(&state, &owner, |v| v.scan_notes(&id).map_err(friendly)).await
 }
 
 #[tauri::command]
@@ -930,15 +1067,59 @@ async fn extract_credential(
     state: State<'_, AppState>,
     id: String,
     suggestion: CredentialSuggestion,
+    vault_id: Option<String>,
 ) -> CmdResult<Contact> {
-    with_vault!(state, v => v.extract_credential(&id, &suggestion).map(redact::redacted).map_err(friendly))
+    state.touch();
+    let owner = linked_session::resolve_owner(&state, vault_id.as_deref(), &id).await?;
+    with_owner(&state, &owner, |v| {
+        v.extract_credential(&id, &suggestion)
+            .map(|c| linked_session::stamp(redact::redacted(c), v.vault_id()))
+            .map_err(friendly)
+    })
+    .await
 }
 
 /// Replace passwords / PINs that are already saved as Logins but still sit
 /// verbatim in the contact's notes with "[moved to Login: <label>]".
 #[tauri::command]
-async fn clean_moved_secrets(state: State<'_, AppState>, id: String) -> CmdResult<Contact> {
-    with_vault!(state, v => v.clean_moved_secrets(&id).map(|(c, _)| redact::redacted(c)).map_err(friendly))
+async fn clean_moved_secrets(
+    state: State<'_, AppState>,
+    id: String,
+    vault_id: Option<String>,
+) -> CmdResult<Contact> {
+    state.touch();
+    let owner = linked_session::resolve_owner(&state, vault_id.as_deref(), &id).await?;
+    with_owner(&state, &owner, |v| {
+        v.clean_moved_secrets(&id)
+            .map(|(c, _)| linked_session::stamp(redact::redacted(c), v.vault_id()))
+            .map_err(friendly)
+    })
+    .await
+}
+
+/// Run `f` on the main vault or an unlocked linked vault.
+async fn with_owner<T>(
+    state: &AppState,
+    vault_id: &str,
+    f: impl FnOnce(&mut Vault) -> CmdResult<T>,
+) -> CmdResult<T> {
+    let main_id = state
+        .vault
+        .lock()
+        .await
+        .as_ref()
+        .map(|v| v.vault_id().to_string())
+        .ok_or("Vault is locked")?;
+    if vault_id == main_id {
+        let mut g = state.vault.lock().await;
+        let v = g.as_mut().ok_or("Vault is locked")?;
+        return f(v);
+    }
+    let mut linked = state.linked.lock().unwrap();
+    let v = linked
+        .get_mut(vault_id)
+        .ok_or_else(|| "That linked vault is not unlocked.".to_string())?;
+    f(v)
 }
 
 #[tauri::command]
@@ -994,6 +1175,8 @@ async fn share_targets(app: AppHandle, state: State<'_, AppState>) -> CmdResult<
         .as_ref()
         .map(|v| v.vault_id().to_string())
         .ok_or("Vault is locked")?;
+    let linked_ids: std::collections::HashSet<String> =
+        state.linked.lock().unwrap().keys().cloned().collect();
     let keys = state.share_keys.lock().await;
     let mut out = Vec::new();
     for f in list_vaults(app).await? {
@@ -1004,7 +1187,7 @@ async fn share_targets(app: AppHandle, state: State<'_, AppState>) -> CmdResult<
             continue;
         }
         out.push(ShareTarget {
-            needs_password: !keys.contains_key(&id),
+            needs_password: !linked_ids.contains(&id) && !keys.contains_key(&id),
             vault_id: id,
             path: f.path,
             label: f.label,
@@ -1027,9 +1210,35 @@ async fn share_contact(
     include_notes: bool,
     include_logins: bool,
     keep_copy: bool,
+    vault_id: Option<String>,
 ) -> CmdResult<TransferView> {
+    state.touch();
+    let source_id = linked_session::resolve_owner(&state, vault_id.as_deref(), &id).await?;
     let p = checked_vault_path(&app, &target_path)?;
     let target_id = Vault::peek_vault_id(&p).map_err(friendly)?;
+    let main_id = state
+        .vault
+        .lock()
+        .await
+        .as_ref()
+        .map(|v| v.vault_id().to_string())
+        .ok_or("Vault is locked")?;
+
+    // Prefer an already-unlocked vault (main or linked) so we never open the
+    // same SQLite file twice.
+    if target_id == main_id || state.linked.lock().unwrap().contains_key(&target_id) {
+        return transfer_between_open(
+            &state,
+            &source_id,
+            &target_id,
+            &id,
+            include_notes,
+            include_logins,
+            keep_copy,
+        )
+        .await;
+    }
+
     let target_password = target_password.map(Zeroizing::new);
     let cached = state.share_keys.lock().await.get(&target_id).cloned();
     let mut target = blocking(move || -> CmdResult<Vault> {
@@ -1044,17 +1253,139 @@ async fn share_contact(
         .share_keys
         .lock()
         .await
-        .insert(target_id, target.export_data_key());
-    with_vault!(state, v => {
-        let out = v
-            .transfer_contact_to(&id, &mut target, include_notes, include_logins, keep_copy)
-            .map_err(friendly)?;
-        Ok(TransferView {
-            source: out.source.map(redact::redacted),
+        .insert(target_id.clone(), target.export_data_key());
+    let out = if source_id == main_id {
+        let mut g = state.vault.lock().await;
+        let v = g.as_mut().ok_or("Vault is locked")?;
+        v.transfer_contact_to(&id, &mut target, include_notes, include_logins, keep_copy)
+            .map_err(friendly)?
+    } else {
+        let mut linked = state.linked.lock().unwrap();
+        let v = linked
+            .get_mut(&source_id)
+            .ok_or("That linked vault is not unlocked.")?;
+        v.transfer_contact_to(&id, &mut target, include_notes, include_logins, keep_copy)
+            .map_err(friendly)?
+    };
+    Ok(TransferView {
+        source: out
+            .source
+            .map(|c| linked_session::stamp(redact::redacted(c), &source_id)),
+        target_vault_name: out.target_vault_name,
+        moved: !keep_copy,
+        source_removed: out.source_removed,
+    })
+}
+
+async fn transfer_between_open(
+    state: &AppState,
+    source_id: &str,
+    target_id: &str,
+    contact_id: &str,
+    include_notes: bool,
+    include_logins: bool,
+    keep_copy: bool,
+) -> CmdResult<TransferView> {
+    if source_id == target_id {
+        return Err("choose a different vault to move into".into());
+    }
+    let main_id = state
+        .vault
+        .lock()
+        .await
+        .as_ref()
+        .map(|v| v.vault_id().to_string())
+        .ok_or("Vault is locked")?;
+
+    // Lock main + linked together by taking the target out, transferring, putting back.
+    if source_id == main_id {
+        let mut target = if target_id == main_id {
+            return Err("choose a different vault to move into".into());
+        } else {
+            state
+                .linked
+                .lock()
+                .unwrap()
+                .remove(target_id)
+                .ok_or("That linked vault is not unlocked.")?
+        };
+        let result = {
+            let mut g = state.vault.lock().await;
+            let v = g.as_mut().ok_or("Vault is locked")?;
+            v.transfer_contact_to(
+                contact_id,
+                &mut target,
+                include_notes,
+                include_logins,
+                keep_copy,
+            )
+            .map_err(friendly)
+        };
+        state
+            .linked
+            .lock()
+            .unwrap()
+            .insert(target_id.to_string(), target);
+        let out = result?;
+        return Ok(TransferView {
+            source: out
+                .source
+                .map(|c| linked_session::stamp(redact::redacted(c), source_id)),
             target_vault_name: out.target_vault_name,
             moved: !keep_copy,
             source_removed: out.source_removed,
-        })
+        });
+    }
+
+    // Source is a linked vault.
+    let mut source = state
+        .linked
+        .lock()
+        .unwrap()
+        .remove(source_id)
+        .ok_or("That linked vault is not unlocked.")?;
+    let result = if target_id == main_id {
+        let mut g = state.vault.lock().await;
+        let target = g.as_mut().ok_or("Vault is locked")?;
+        source
+            .transfer_contact_to(contact_id, target, include_notes, include_logins, keep_copy)
+            .map_err(friendly)
+    } else {
+        let mut target = state
+            .linked
+            .lock()
+            .unwrap()
+            .remove(target_id)
+            .ok_or("That linked vault is not unlocked.")?;
+        let r = source
+            .transfer_contact_to(
+                contact_id,
+                &mut target,
+                include_notes,
+                include_logins,
+                keep_copy,
+            )
+            .map_err(friendly);
+        state
+            .linked
+            .lock()
+            .unwrap()
+            .insert(target_id.to_string(), target);
+        r
+    };
+    state
+        .linked
+        .lock()
+        .unwrap()
+        .insert(source_id.to_string(), source);
+    let out = result?;
+    Ok(TransferView {
+        source: out
+            .source
+            .map(|c| linked_session::stamp(redact::redacted(c), source_id)),
+        target_vault_name: out.target_vault_name,
+        moved: !keep_copy,
+        source_removed: out.source_removed,
     })
 }
 
@@ -1250,10 +1581,9 @@ async fn quick_unlock_vault(
         open_with_stored_key(&p, &key)
     })
     .await??;
-    let i = info(&v);
     state.set_vault(v).await;
+    let i = finish_unlock(&app, &state).await?;
     remember_open(&app, &i);
-    live_sync::restart(&app).await;
     Ok(i)
 }
 
@@ -1313,10 +1643,9 @@ async fn pin_unlock_vault(
     let key = check_app_pin(&dir, &id, pin).await?;
     state.lock_all().await;
     let v = blocking(move || open_with_stored_key(&p, &key)).await??;
-    let i = info(&v);
     state.set_vault(v).await;
+    let i = finish_unlock(&app, &state).await?;
     remember_open(&app, &i);
-    live_sync::restart(&app).await;
     Ok(i)
 }
 
@@ -1441,16 +1770,21 @@ async fn gated_login_password(
     contact_id: &str,
     login_id: &str,
     history_index: Option<usize>,
+    vault_id: Option<&str>,
 ) -> CmdResult<Zeroizing<String>> {
     if !state.with_secret_auth(|a| a.allow(login_id, mode.fast(), Instant::now())) {
         return Err(SECRET_AUTH_REQUIRED.into());
     }
-    with_vault!(state, v => {
-        let c = v.get_contact(contact_id).ok_or_else(|| "Contact not found".to_string())?;
+    let owner = linked_session::resolve_owner(state, vault_id, contact_id).await?;
+    with_owner(state, &owner, |v| {
+        let c = v
+            .get_contact(contact_id)
+            .ok_or_else(|| "Contact not found".to_string())?;
         redact::login_password(c, login_id, history_index)
             .map(|p| Zeroizing::new(p.to_string()))
             .ok_or_else(|| "Login not found — please save the contact first.".to_string())
     })
+    .await
 }
 
 /// Explicit **Show**: the only path that sends a stored login password to the
@@ -1462,9 +1796,18 @@ async fn reveal_login_password(
     contact_id: String,
     login_id: String,
     history_index: Option<usize>,
+    vault_id: Option<String>,
 ) -> CmdResult<String> {
     let (mode, _, _) = secret_auth_mode(&app, &state).await?;
-    let pw = gated_login_password(&state, mode, &contact_id, &login_id, history_index).await?;
+    let pw = gated_login_password(
+        &state,
+        mode,
+        &contact_id,
+        &login_id,
+        history_index,
+        vault_id.as_deref(),
+    )
+    .await?;
     Ok(pw.to_string())
 }
 
@@ -1478,9 +1821,18 @@ async fn copy_login_password(
     login_id: String,
     history_index: Option<usize>,
     clear_after_secs: u64,
+    vault_id: Option<String>,
 ) -> CmdResult<()> {
     let (mode, _, _) = secret_auth_mode(&app, &state).await?;
-    let pw = gated_login_password(&state, mode, &contact_id, &login_id, history_index).await?;
+    let pw = gated_login_password(
+        &state,
+        mode,
+        &contact_id,
+        &login_id,
+        history_index,
+        vault_id.as_deref(),
+    )
+    .await?;
     if pw.is_empty() {
         return Err("This login has no password saved.".into());
     }
@@ -1675,10 +2027,10 @@ async fn import_mdb(
     )
     .await??;
     let (v, stats) = out;
-    let vault = info(&v);
     state.set_vault(v).await;
-    remember_open(&app, &vault);
     after_password_unlock(&app, &state).await;
+    let vault = finish_unlock(&app, &state).await?;
+    remember_open(&app, &vault);
     Ok(ImportOutcome { stats, vault })
 }
 
@@ -1732,16 +2084,10 @@ async fn set_sync_config(
 }
 
 #[tauri::command]
-async fn sync_now(state: State<'_, AppState>) -> CmdResult<SyncReport> {
+async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> CmdResult<SyncReport> {
     let _running = state.live.begin_manual();
-    let mut guard = state.vault.lock().await;
-    let v = guard.as_mut().ok_or("Vault is locked")?;
-    let cfg = v
-        .sync_config()
-        .map_err(friendly)?
-        .ok_or("Sync is not set up for this vault yet")?;
-    let client = SyncClient::from_config(&cfg).map_err(friendly)?;
-    let report = sync::sync_vault(v, &client).await.map_err(friendly)?;
+    let report = linked_session::sync_main_and_linked(&state, true).await?;
+    linked_session::refresh_linked_after_sync(&app, &state).await?;
     // A good sync proves the token works: let a sleeping live-sync watcher retry now.
     state.live.wake();
     Ok(report)
@@ -1798,11 +2144,10 @@ async fn join_remote(
     state.lock_all().await;
     match sync::join_vault(&path, vault_id, &password, &cfg).await {
         Ok((v, _report)) => {
-            let i = info(&v);
             state.set_vault(v).await;
-            remember_open(app, &i);
             after_password_unlock(app, state).await;
-            live_sync::restart(app).await;
+            let i = finish_unlock(app, state).await?;
+            remember_open(app, &i);
             Ok(i)
         }
         Err(e) => {
@@ -2034,6 +2379,125 @@ async fn apply_pairing_code(
     Ok(())
 }
 
+// ------------------------------------------------------------------ linked shared vaults
+
+#[derive(Serialize)]
+struct LinkTarget {
+    vault_id: String,
+    path: String,
+    label: String,
+}
+
+/// Other vaults on this device that can be linked into the open vault.
+#[tauri::command]
+async fn link_targets(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Vec<LinkTarget>> {
+    let current = state
+        .vault
+        .lock()
+        .await
+        .as_ref()
+        .map(|v| (v.vault_id().to_string(), v.links()))
+        .ok_or("Vault is locked")?;
+    let already: std::collections::HashSet<String> = current
+        .1
+        .iter()
+        .map(|l| l.target_vault_id.clone())
+        .collect();
+    let mut out = Vec::new();
+    for f in list_vaults(app).await? {
+        let Ok(id) = Vault::peek_vault_id(&f.path) else {
+            continue;
+        };
+        if id == current.0 || already.contains(&id) {
+            continue;
+        }
+        out.push(LinkTarget {
+            vault_id: id,
+            path: f.path,
+            label: f.label,
+        });
+    }
+    Ok(out)
+}
+
+/// Link another vault: verify its master password, wrap its data key, store
+/// the link in the open vault, and keep the linked vault unlocked.
+#[tauri::command]
+async fn link_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    password: String,
+) -> CmdResult<VaultInfo> {
+    let password = Zeroizing::new(password);
+    let p = checked_vault_path(&app, &path)?;
+    let files = linked_session::vault_files(&app)?;
+    let opened = {
+        let mut g = state.vault.lock().await;
+        let main = g.as_mut().ok_or("Vault is locked")?;
+        rcontact_core::links::link_vault(main, &p, &password, &files).map_err(friendly)?
+    };
+    state
+        .linked
+        .lock()
+        .unwrap()
+        .insert(opened.vault_id().to_string(), opened);
+    linked_session::unlock_linked_for_open_vault(&app, &state).await?;
+    live_sync::restart(&app).await;
+    session_info(&state).await
+}
+
+/// Stop showing a linked vault inline. Neither vault nor any contact is deleted.
+#[tauri::command]
+async fn unlink_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vault_id: String,
+) -> CmdResult<VaultInfo> {
+    {
+        let mut g = state.vault.lock().await;
+        let main = g.as_mut().ok_or("Vault is locked")?;
+        main.remove_link(&vault_id).map_err(friendly)?;
+    }
+    state.linked.lock().unwrap().remove(&vault_id);
+    state
+        .link_notices
+        .lock()
+        .unwrap()
+        .retain(|n| n.target_vault_id != vault_id);
+    live_sync::restart(&app).await;
+    session_info(&state).await
+}
+
+/// Re-enter a linked vault's master password after auto-unlock failed.
+#[tauri::command]
+async fn relink_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vault_id: String,
+    password: String,
+) -> CmdResult<VaultInfo> {
+    let password = Zeroizing::new(password);
+    let files = linked_session::vault_files(&app)?;
+    let path = files
+        .get(&vault_id)
+        .cloned()
+        .ok_or("That vault is not on this device. Add it first, then try again.")?;
+    let opened = {
+        let mut g = state.vault.lock().await;
+        let main = g.as_mut().ok_or("Vault is locked")?;
+        rcontact_core::links::relink_vault(main, &path, &password, &files).map_err(friendly)?
+    };
+    state
+        .linked
+        .lock()
+        .unwrap()
+        .insert(opened.vault_id().to_string(), opened);
+    linked_session::unlock_linked_for_open_vault(&app, &state).await?;
+    live_sync::restart(&app).await;
+    session_info(&state).await
+}
+
 /// Which kind of build this is, so the UI can hide desktop-only features
 /// (importing .MDB files, saving backups with a file dialog, auto-update).
 #[derive(Serialize)]
@@ -2218,6 +2682,10 @@ pub fn run() {
             totp_code,
             share_targets,
             share_contact,
+            link_targets,
+            link_vault,
+            unlink_vault,
+            relink_vault,
             export_vault_backup,
             quick_unlock_status,
             set_quick_unlock,
@@ -2616,7 +3084,7 @@ mod security_tests {
         lid: &str,
         idx: Option<usize>,
     ) -> CmdResult<String> {
-        tauri::async_runtime::block_on(gated_login_password(s, mode, cid, lid, idx))
+        tauri::async_runtime::block_on(gated_login_password(s, mode, cid, lid, idx, None))
             .map(|p| p.to_string())
     }
 

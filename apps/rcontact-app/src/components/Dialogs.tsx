@@ -923,6 +923,7 @@ export function SettingsDialog(props: {
  */
 export function MoveDialog(props: {
   contact: Contact;
+  vaultId?: string;
   onClose: () => void;
   onDone: (result: TransferResult) => void;
 }) {
@@ -960,7 +961,7 @@ export function MoveDialog(props: {
     setBusy(true);
     setErr("");
     try {
-      const result = await backend.shareContact(c.id, target.path, pw || null, includeNotes, includeLogins, keepCopy);
+      const result = await backend.shareContact(c.id, target.path, pw || null, includeNotes, includeLogins, keepCopy, props.vaultId);
       props.onDone(result);
     } catch (e) {
       setErr(errorText(e));

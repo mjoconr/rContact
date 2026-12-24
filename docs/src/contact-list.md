@@ -2,6 +2,8 @@
 
 The contact list shows your contacts in a table with the columns **#**, **Company**, **Last** and **First**, plus a key icon for contacts that have saved logins.
 
+If you have [linked a shared vault](vaults.md#linking-a-shared-vault), contacts from that vault appear in the same list, sorted and searched together with your own. Each shared contact shows a small badge with the vault it lives in. The search box at the top and the Enter-to-jump quick search both look across every unlocked linked vault.
+
 ## Order
 
 The list is sorted by **company name**, ignoring upper and lower case. Contacts without a company are sorted by last name (then first name). Contacts with the same company are ordered by last name, then first name.

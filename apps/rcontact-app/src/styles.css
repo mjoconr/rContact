@@ -265,6 +265,12 @@ table.stats td:last-child { text-align: right; font-weight: 600; padding-left: 2
 
 /* ---------- shared badge / share dialog ---------- */
 .shared-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 0.72em; line-height: 1.6; vertical-align: middle; background: #e3effd; color: #1f4f9a; border: 1px solid #b8d0f3; }
+.vault-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 0.72em; line-height: 1.6; vertical-align: middle; background: #eef6ea; color: #2d5a27; border: 1px solid #c5ddb8; }
+.link-notice { margin: 8px 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.linked-vaults { margin-top: 16px; }
+.linked-vaults h4 { margin: 0 0 6px; }
+.link-form { display: grid; gap: 8px; margin-top: 8px; }
+.vault-picker { margin-bottom: 10px; }
 .share-links { margin: 0 0 10px; padding-left: 18px; font-size: 0.92em; }
 .chk { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; font-size: 0.92em; }
 .big-chk { display: flex; margin: 8px 0; font-size: 1em; }

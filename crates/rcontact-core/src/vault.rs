@@ -106,6 +106,8 @@ pub struct Vault {
     contacts: HashMap<String, Contact>,
     index: SearchIndex,
     quarantined: Vec<QuarantinedRecord>,
+    /// Linked shared vaults (encrypted records of kind `vault_link`).
+    links: HashMap<String, VaultLink>,
 }
 
 impl Drop for Vault {
@@ -114,6 +116,7 @@ impl Drop for Vault {
     /// and zeroizes on its own; the search index wipes itself too.
     fn drop(&mut self) {
         self.wipe_contacts();
+        self.wipe_links();
         self.meta.name.zeroize();
         self.meta.description.zeroize();
     }
@@ -259,6 +262,7 @@ impl Vault {
             contacts: HashMap::new(),
             index: SearchIndex::new(),
             quarantined: Vec::new(),
+            links: HashMap::new(),
         })
     }
 
@@ -311,6 +315,7 @@ impl Vault {
             contacts: HashMap::new(),
             index: SearchIndex::new(),
             quarantined: Vec::new(),
+            links: HashMap::new(),
         };
         // A raw data key is not checked by the key bundle. Since one unreadable
         // record no longer stops the vault from opening, prove the key opens at
@@ -382,6 +387,7 @@ impl Vault {
     /// opening: it is listed in [`Self::quarantined_records`] and left alone.
     fn reload(&mut self) -> Result<()> {
         self.wipe_contacts();
+        self.wipe_links();
         self.index = SearchIndex::new();
         self.quarantined.clear();
         let rows: Vec<(String, Vec<u8>)> = {
@@ -412,6 +418,11 @@ impl Vault {
                     self.contacts.insert(id, c);
                 }
                 RecordPayload::Meta(m) => self.meta = m,
+                RecordPayload::VaultLink(link) => {
+                    if !link.target_vault_id.is_empty() {
+                        self.links.insert(link.target_vault_id.clone(), link);
+                    }
+                }
                 RecordPayload::Unknown { kind, .. } => {
                     let shown: String = kind.chars().filter(|c| !c.is_control()).take(40).collect();
                     self.quarantined.push(QuarantinedRecord {
@@ -486,6 +497,13 @@ impl Vault {
             c.zeroize();
         }
         self.contacts.clear();
+    }
+
+    fn wipe_links(&mut self) {
+        for l in self.links.values_mut() {
+            l.zeroize();
+        }
+        self.links.clear();
     }
 
     // ------------------------------------------------------------------ accessors
@@ -646,6 +664,8 @@ impl Vault {
         if c.id.starts_with("__") {
             return Err(Error::Invalid("reserved id".into()));
         }
+        // vault_id is runtime routing only; never persist it in the record.
+        c.vault_id.clear();
         // Login passwords the UI never revealed arrive masked: put the stored
         // values back so an edit can never overwrite them.
         let id = c.id.clone();
@@ -1664,6 +1684,7 @@ impl Vault {
                         let (ts, dev) = match &payload {
                             RecordPayload::Contact(c) => (c.updated_at, c.device_id.clone()),
                             RecordPayload::Meta(m) => (m.updated_at, m.device_id.clone()),
+                            RecordPayload::VaultLink(l) => (l.updated_at, l.device_id.clone()),
                             RecordPayload::Unknown { .. } => (e.updated_at, e.device_id.clone()),
                         };
                         if matches!(payload, RecordPayload::Contact(_)) {
@@ -1684,6 +1705,88 @@ impl Vault {
             .conn
             .query_row("SELECT COUNT(*) FROM records", [], |r| r.get(0))?)
     }
+
+    // ------------------------------------------------------------------ linked vaults
+
+    /// Links stored in this vault, sorted by display name.
+    pub fn links(&self) -> Vec<VaultLink> {
+        let mut out: Vec<VaultLink> = self.links.values().cloned().collect();
+        out.sort_by(|a, b| {
+            a.display_name
+                .to_lowercase()
+                .cmp(&b.display_name.to_lowercase())
+                .then_with(|| a.target_vault_id.cmp(&b.target_vault_id))
+        });
+        out
+    }
+
+    pub fn link(&self, target_vault_id: &str) -> Option<&VaultLink> {
+        self.links.get(target_vault_id)
+    }
+
+    /// Wrap `dek` (a linked vault's data key) with this vault's data key.
+    /// The result is useless without this vault being unlocked.
+    pub fn wrap_linked_key(&self, target_vault_id: &str, dek: &[u8]) -> Result<String> {
+        let record_id = link_record_id(target_vault_id);
+        let aad = linked_key_aad(&self.vault_id, target_vault_id, &record_id);
+        let ct = crypto::encrypt(&self.key, dek, &aad)?;
+        Ok(crypto::b64(&ct))
+    }
+
+    /// Unwrap a linked vault's data key. Fails if the wrap is damaged or was
+    /// made for a different vault / record.
+    pub fn unwrap_linked_key(&self, link: &VaultLink) -> Result<Zeroizing<Vec<u8>>> {
+        let record_id = link_record_id(&link.target_vault_id);
+        let aad = linked_key_aad(&self.vault_id, &link.target_vault_id, &record_id);
+        let ct = crypto::unb64(&link.wrapped_key)?;
+        crypto::decrypt(&self.key, &ct, &aad)
+    }
+
+    /// Create or replace the link to `target_vault_id`.
+    pub fn put_link(&mut self, mut link: VaultLink) -> Result<VaultLink> {
+        if link.target_vault_id.is_empty() {
+            return Err(Error::Invalid("linked vault id is missing".into()));
+        }
+        if link.target_vault_id == self.vault_id {
+            return Err(Error::Invalid("a vault cannot be linked to itself".into()));
+        }
+        if link.wrapped_key.is_empty() {
+            return Err(Error::Invalid("linked vault key is missing".into()));
+        }
+        let record_id = link_record_id(&link.target_vault_id);
+        let ts = self.next_timestamp(&record_id)?;
+        if link.linked_at == 0 {
+            link.linked_at = ts;
+        }
+        link.updated_at = ts;
+        link.device_id = self.device_id.clone();
+        self.store_local(&record_id, &RecordPayload::VaultLink(link.clone()), ts)?;
+        self.links
+            .insert(link.target_vault_id.clone(), link.clone());
+        Ok(link)
+    }
+
+    /// Remove the inline view of a linked vault. Neither vault nor any
+    /// contact is deleted.
+    pub fn remove_link(&mut self, target_vault_id: &str) -> Result<()> {
+        let record_id = link_record_id(target_vault_id);
+        if self.links.remove(target_vault_id).is_none() && self.row(&record_id)?.is_none() {
+            return Err(Error::NotFound(target_vault_id.into()));
+        }
+        if self.row(&record_id)?.is_some() {
+            self.delete_contact(&record_id)?;
+        }
+        Ok(())
+    }
+
+    /// Raw ciphertext of one stored record (tests: prove keys are not on disk).
+    pub fn raw_ciphertext(&self, record_id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.row(record_id)?.map(|r| r.ciphertext))
+    }
+}
+
+fn linked_key_aad(main_vault_id: &str, target_vault_id: &str, record_id: &str) -> Vec<u8> {
+    format!("rcontact-linked-key-v1|{main_vault_id}|{target_vault_id}|{record_id}").into_bytes()
 }
 
 fn split_payload(v: &Value) -> (String, Value) {

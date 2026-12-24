@@ -368,6 +368,34 @@ export function ContactDetail(props: {
         ))}
       </div>
       <div className={`tab-body${props.tab === "Notes" ? " tab-notes" : ""}`}>
+        {props.isNew && (props.vault.linked_vaults ?? []).some((v) => v.unlocked) && (
+          <label className="field vault-picker">
+            <span className="field-label">Save into</span>
+            <select
+              value={d.vault_id || props.vault.vault_id}
+              onChange={(e) => set({ vault_id: e.target.value })}
+              aria-label="Vault to save this contact into"
+            >
+              <option value={props.vault.vault_id}>{props.vault.name}</option>
+              {(props.vault.linked_vaults ?? [])
+                .filter((v) => v.unlocked)
+                .map((v) => (
+                  <option key={v.vault_id} value={v.vault_id}>
+                    {v.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        {!props.isNew && d.vault_id && d.vault_id !== props.vault.vault_id && (
+          <p className="hint">
+            This contact lives in{" "}
+            <strong>
+              {(props.vault.linked_vaults ?? []).find((v) => v.vault_id === d.vault_id)?.name || "a linked vault"}
+            </strong>
+            . Edits are saved there.
+          </p>
+        )}
         {d.conflict_of && (
           <p className="banner info">
             This is a copy kept after the same contact was changed on two devices at once. Compare it with the original,

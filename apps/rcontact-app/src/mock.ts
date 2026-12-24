@@ -161,6 +161,9 @@ function summary(c: Contact): ContactSummary {
     shared_count: c.shared_links?.length ?? 0,
     deleted_at: c.deleted_at ?? null,
     snippet: null,
+    vault_id: c.vault_id,
+    vault_name: "",
+    linked: false,
   };
 }
 
@@ -266,6 +269,8 @@ export function createMockBackend(): Backend {
   addVault("Home Contacts (demo)", DEMO_PASSWORD, demoContacts());
   addVault("Office Contacts (demo)", DEMO_PASSWORD, demoContacts().slice(2));
   let open: string | null = null;
+  /** Linked vault ids for the currently open vault (browser preview). */
+  const linkedIds = new Set<string>();
   // Browser preview only: names set on this device, removed vaults and the last opened vault.
   const labels = new Map<string, string>();
   const hidden = new Set<string>();
@@ -288,6 +293,27 @@ export function createMockBackend(): Backend {
   };
   const delay = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 60));
   const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+  const sessionInfo = (): VaultInfo => {
+    const info = clone(cur().info);
+    info.linked_vaults = [...linkedIds].map((id) => {
+      const lv = [...vaults.values()].find((x) => x.info.vault_id === id)!;
+      return { vault_id: id, name: lv.info.name, unlocked: true };
+    });
+    info.link_notices = [];
+    info.contact_count =
+      cur().info.contact_count +
+      [...linkedIds].reduce((n, id) => {
+        const lv = [...vaults.values()].find((x) => x.info.vault_id === id)!;
+        return n + lv.info.contact_count;
+      }, 0);
+    info.trash_count =
+      cur().info.trash_count +
+      [...linkedIds].reduce((n, id) => {
+        const lv = [...vaults.values()].find((x) => x.info.vault_id === id)!;
+        return n + lv.info.trash_count;
+      }, 0);
+    return info;
+  };
 
   return {
     isMock: true,
@@ -310,7 +336,7 @@ export function createMockBackend(): Backend {
         const v = cur();
         v.info.name = name;
         labels.delete(path);
-        return delay(clone(v.info));
+        return delay(sessionInfo());
       }
       if (name) labels.set(path, name);
       else labels.delete(path);
@@ -330,7 +356,8 @@ export function createMockBackend(): Backend {
       const info = addVault(name, password, []);
       open = info.path;
       lastPath = open;
-      return delay(info);
+      linkedIds.clear();
+      return delay(sessionInfo());
     },
     openVault: async (path, password) => {
       const v = vaults.get(path);
@@ -343,16 +370,18 @@ export function createMockBackend(): Backend {
       lastPath = path;
       openedAt.set(path, Date.now());
       hidden.delete(path);
+      linkedIds.clear();
       recount(v);
-      return delay(clone(v.info));
+      return delay(sessionInfo());
     },
     touchActivity: async () => {},
     onBackendLocked: async () => () => {},
     onRemoteUpdated: async () => () => {},
     lockVault: async () => {
       open = null;
+      linkedIds.clear();
     },
-    vaultInfo: async () => (open ? clone(cur().info) : null),
+    vaultInfo: async () => (open ? sessionInfo() : null),
     verifyVaultPassword: async (password) => {
       if (cur().password !== password) {
         await delay(null);
@@ -372,24 +401,45 @@ export function createMockBackend(): Backend {
     },
     listContacts: async (query, letter) => {
       const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-      const out = [...cur().contacts.values()]
-        .filter((c) => !c.deleted_at)
-        .filter((c) => !letter || letter === "All" || summary(c).letter === letter)
-        .filter((c) => terms.every((t) => haystack(c).includes(t)))
-        .sort(compareContacts)
-        .map(summary);
+      const rows: Contact[] = [];
+      const take = (v: MockVault, linked: boolean) => {
+        for (const c of v.contacts.values()) {
+          if (c.deleted_at) continue;
+          const s = summary(c);
+          if (letter && letter !== "All" && s.letter !== letter) continue;
+          if (!terms.every((t) => haystack(c).includes(t))) continue;
+          rows.push({ ...c, vault_id: v.info.vault_id });
+          void linked;
+        }
+      };
+      take(cur(), false);
+      for (const v of vaults.values()) {
+        if (linkedIds.has(v.info.vault_id)) take(v, true);
+      }
+      const out = rows.sort(compareContacts).map((c) => {
+        const s = summary(c);
+        const owner = [...vaults.values()].find((v) => v.info.vault_id === c.vault_id);
+        const linked = !!c.vault_id && c.vault_id !== cur().info.vault_id;
+        return { ...s, vault_id: c.vault_id, vault_name: linked ? owner?.info.name ?? "" : "", linked };
+      });
       return delay(out);
     },
-    getContact: async (id) => {
-      const c = cur().contacts.get(id);
+    getContact: async (id, vaultId) => {
+      const owner = vaultId
+        ? [...vaults.values()].find((v) => v.info.vault_id === vaultId)
+        : cur();
+      const c = owner?.contacts.get(id) ?? [...vaults.values()].flatMap((v) => [...v.contacts.values()]).find((x) => x.id === id);
       if (!c) throw "Contact not found";
-      return delay(redact(c));
+      const vid = vaultId || [...vaults.values()].find((v) => v.contacts.has(id))?.info.vault_id;
+      return delay(redact({ ...c, vault_id: vid }));
     },
     saveContact: async (contact) => {
       const c = clone(contact);
       if (!c.id) c.id = crypto.randomUUID();
       c.updated_at = Date.now();
-      const prev = cur().contacts.get(c.id);
+      const owner =
+        (c.vault_id && [...vaults.values()].find((v) => v.info.vault_id === c.vault_id)) || cur();
+      const prev = owner.contacts.get(c.id);
       restoreMasked(c, prev);
       for (const cr of c.credentials) {
         const old = prev?.credentials.find((o) => o.id === cr.id);
@@ -401,58 +451,104 @@ export function createMockBackend(): Backend {
           cr.password_history = h.slice(-20);
         }
       }
-      cur().contacts.set(c.id, c);
-      recount(cur());
-      return delay(redact(c));
+      owner.contacts.set(c.id, c);
+      recount(owner);
+      return delay(redact({ ...c, vault_id: owner.info.vault_id }));
     },
-    trashContact: async (id) => {
-      const c = cur().contacts.get(id);
+    trashContact: async (id, vaultId) => {
+      const owner =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(id)) ||
+        cur();
+      const c = owner.contacts.get(id);
       if (!c) throw "Contact not found";
       if (!c.deleted_at) c.deleted_at = Date.now();
-      recount(cur());
+      recount(owner);
     },
-    restoreContact: async (id) => {
-      const c = cur().contacts.get(id);
+    restoreContact: async (id, vaultId) => {
+      const owner =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(id)) ||
+        cur();
+      const c = owner.contacts.get(id);
       if (!c) throw "Contact not found";
       delete c.deleted_at;
-      recount(cur());
-      return delay(redact(c));
+      recount(owner);
+      return delay(redact({ ...c, vault_id: owner.info.vault_id }));
     },
-    listTrashed: async () =>
-      delay(
-        [...cur().contacts.values()]
-          .filter((c) => c.deleted_at)
-          .sort((a, b) => (b.deleted_at ?? 0) - (a.deleted_at ?? 0))
-          .map(summary),
-      ),
-    purgeContact: async (id) => {
-      const c = cur().contacts.get(id);
+    listTrashed: async () => {
+      const rows: ContactSummary[] = [];
+      const take = (v: MockVault, linked: boolean) => {
+        for (const c of v.contacts.values()) {
+          if (!c.deleted_at) continue;
+          const s = summary(c);
+          rows.push({
+            ...s,
+            vault_id: v.info.vault_id,
+            vault_name: linked ? v.info.name : "",
+            linked,
+          });
+        }
+      };
+      take(cur(), false);
+      for (const v of vaults.values()) {
+        if (linkedIds.has(v.info.vault_id)) take(v, true);
+      }
+      rows.sort((a, b) => (b.deleted_at ?? 0) - (a.deleted_at ?? 0));
+      return delay(rows);
+    },
+    purgeContact: async (id, vaultId) => {
+      const owner =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(id)) ||
+        cur();
+      const c = owner.contacts.get(id);
       if (!c) throw "Contact not found";
       if (!c.deleted_at) throw "Only contacts in Recently Deleted can be deleted permanently.";
-      cur().contacts.delete(id);
-      recount(cur());
+      owner.contacts.delete(id);
+      recount(owner);
     },
     emptyTrash: async () => {
       let n = 0;
-      for (const [id, c] of cur().contacts) {
-        if (c.deleted_at) {
-          cur().contacts.delete(id);
-          n++;
+      const wipe = (v: MockVault) => {
+        for (const [id, c] of v.contacts) {
+          if (c.deleted_at) {
+            v.contacts.delete(id);
+            n++;
+          }
         }
+        recount(v);
+      };
+      wipe(cur());
+      for (const v of vaults.values()) {
+        if (linkedIds.has(v.info.vault_id)) wipe(v);
       }
-      recount(cur());
       return n;
     },
-    scanNotes: async (id) => delay(mockScan(cur().contacts.get(id)!)),
-    extractCredential: async (id, s) => {
-      const c = cur().contacts.get(id)!;
+    scanNotes: async (id, vaultId) => {
+      const owner =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(id)) ||
+        cur();
+      return delay(mockScan(owner.contacts.get(id)!));
+    },
+    extractCredential: async (id, s, vaultId) => {
+      const owner =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(id)) ||
+        cur();
+      const c = owner.contacts.get(id)!;
       const field = s.source_field === "note2" ? "note2" : "note1";
       c[field] = c[field].replace(s.password, s.label ? `[moved to Login: ${s.label}]` : "[moved to Login]");
       c.credentials.push(newCredential({ label: s.label, url: s.url, username: s.username, password: s.password, source: s.source_field, notes: s.is_pin ? "PIN" : "" }));
       return delay(redact(c));
     },
-    cleanMovedSecrets: async (id) => {
-      const c = cur().contacts.get(id)!;
+    cleanMovedSecrets: async (id, vaultId) => {
+      const owner =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(id)) ||
+        cur();
+      const c = owner.contacts.get(id)!;
       for (const field of ["note1", "note2"] as const) {
         for (const cr of c.credentials) {
           if (cr.password) c[field] = c[field].split(cr.password).join(`[moved to Login: ${cr.label}]`);
@@ -478,13 +574,23 @@ export function createMockBackend(): Backend {
       delay(
         [...vaults.values()]
           .filter((v) => v.info.path !== open && !hidden.has(v.info.path))
-          .map((v) => ({ vault_id: v.info.vault_id, path: v.info.path, label: labels.get(v.info.path) ?? v.info.name, needs_password: true })),
+          .map((v) => ({
+            vault_id: v.info.vault_id,
+            path: v.info.path,
+            label: labels.get(v.info.path) ?? v.info.name,
+            needs_password: !linkedIds.has(v.info.vault_id),
+          })),
       ),
-    shareContact: async (id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy) => {
-      const src = cur().contacts.get(id);
+    shareContact: async (id, targetPath, targetPassword, includeNotes, includeLogins, keepCopy, vaultId) => {
+      const srcVault =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(id)) ||
+        cur();
+      const src = srcVault.contacts.get(id);
       const target = vaults.get(targetPath);
       if (!src || !target) throw "Not found";
-      if (target.password !== targetPassword) throw "Wrong password — please try again (demo password is \"demo\")";
+      if (!linkedIds.has(target.info.vault_id) && target.password !== targetPassword)
+        throw "Wrong password — please try again (demo password is \"demo\")";
       const links = src.shared_links ?? [];
       const link = links.find((l) => l.target_vault_id === target.info.vault_id);
       const prev = link ? target.contacts.get(link.target_record_id) : undefined;
@@ -503,8 +609,8 @@ export function createMockBackend(): Backend {
       };
       const result = { target_vault_name: target.info.name, moved: !keepCopy, source_removed: false };
       if (!keepCopy) {
-        cur().contacts.delete(id);
-        recount(cur());
+        srcVault.contacts.delete(id);
+        recount(srcVault);
         return delay({ ...result, source: null, source_removed: true });
       }
       src.shared_links = [...links.filter((l) => l !== link), newLink];
@@ -585,14 +691,22 @@ export function createMockBackend(): Backend {
         label: null,
       };
     },
-    revealLoginPassword: async (contactId, loginId, historyIndex) => {
-      const cr = cur().contacts.get(contactId)?.credentials.find((x) => x.id === loginId);
+    revealLoginPassword: async (contactId, loginId, historyIndex, vaultId) => {
+      const owner =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(contactId)) ||
+        cur();
+      const cr = owner.contacts.get(contactId)?.credentials.find((x) => x.id === loginId);
       const pw = historyIndex === null ? cr?.password : cr?.password_history?.[historyIndex]?.password;
       if (pw === undefined) throw "Login not found — please save the contact first.";
       return delay(pw);
     },
-    copyLoginPassword: async (contactId, loginId, historyIndex, secs) => {
-      const cr = cur().contacts.get(contactId)?.credentials.find((x) => x.id === loginId);
+    copyLoginPassword: async (contactId, loginId, historyIndex, secs, vaultId) => {
+      const owner =
+        (vaultId && [...vaults.values()].find((v) => v.info.vault_id === vaultId)) ||
+        [...vaults.values()].find((v) => v.contacts.has(contactId)) ||
+        cur();
+      const cr = owner.contacts.get(contactId)?.credentials.find((x) => x.id === loginId);
       const pw = historyIndex === null ? cr?.password : cr?.password_history?.[historyIndex]?.password;
       if (!pw) throw "This login has no password saved.";
       await navigator.clipboard?.writeText(pw);
@@ -664,6 +778,31 @@ export function createMockBackend(): Backend {
     changePassword: async (oldPw, newPw) => {
       if (cur().password !== oldPw) throw "Wrong password";
       cur().password = newPw;
+    },
+    linkTargets: async () =>
+      delay(
+        [...vaults.values()]
+          .filter((v) => v.info.path !== open && !linkedIds.has(v.info.vault_id) && !hidden.has(v.info.path))
+          .map((v) => ({ vault_id: v.info.vault_id, path: v.info.path, label: labels.get(v.info.path) ?? v.info.name })),
+      ),
+    linkVault: async (path, password) => {
+      const v = vaults.get(path);
+      if (!v) throw "Vault not found";
+      if (v.password !== password) throw "Wrong password — please try again (demo password is \"demo\")";
+      if (v.info.path === open) throw "A vault cannot be linked to itself.";
+      linkedIds.add(v.info.vault_id);
+      return delay(sessionInfo());
+    },
+    unlinkVault: async (vaultId) => {
+      linkedIds.delete(vaultId);
+      return delay(sessionInfo());
+    },
+    relinkVault: async (vaultId, password) => {
+      const v = [...vaults.values()].find((x) => x.info.vault_id === vaultId);
+      if (!v) throw "That vault is not on this device.";
+      if (v.password !== password) throw "Wrong password — please try again (demo password is \"demo\")";
+      linkedIds.add(vaultId);
+      return delay(sessionInfo());
     },
   };
 }

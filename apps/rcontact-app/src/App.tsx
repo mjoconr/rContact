@@ -33,7 +33,7 @@ import type {
   RemoteUpdate,
   VaultInfo,
 } from "./types";
-import { DEFAULT_LOCK_SETTINGS, newContact, TRASH_RETENTION_DAYS } from "./types";
+import { contactKey, DEFAULT_LOCK_SETTINGS, newContact, parseContactKey, TRASH_RETENTION_DAYS } from "./types";
 /** Returning to the app triggers a catch-up sync, at most this often. */
 const FOREGROUND_SYNC_MIN_MS = 5000;
 
@@ -202,6 +202,8 @@ function MainWindow(props: {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const toastTimer = useRef<number>(0);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [relinkId, setRelinkId] = useState<string | null>(null);
+  const [relinkPw, setRelinkPw] = useState("");
 
   const [lockSettings, setLockSettings] = useState<LockSettings>(DEFAULT_LOCK_SETTINGS);
   useEffect(() => {
@@ -248,7 +250,9 @@ function MainWindow(props: {
         (fresh.contact_count !== vault.contact_count ||
           fresh.trash_count !== vault.trash_count ||
           fresh.sync_rejected !== vault.sync_rejected ||
-          JSON.stringify(fresh.quarantined) !== JSON.stringify(vault.quarantined))
+          JSON.stringify(fresh.quarantined) !== JSON.stringify(vault.quarantined) ||
+          JSON.stringify(fresh.linked_vaults) !== JSON.stringify(vault.linked_vaults) ||
+          JSON.stringify(fresh.link_notices) !== JSON.stringify(vault.link_notices))
       ) {
         props.setVault(fresh);
       }
@@ -284,20 +288,21 @@ function MainWindow(props: {
     });
   };
 
-  const load = async (id: string) => {
-    const [c, s] = await Promise.all([backend.getContact(id), backend.scanNotes(id)]);
+  const load = async (key: string) => {
+    const { vaultId, id } = parseContactKey(key);
+    const [c, s] = await Promise.all([backend.getContact(id, vaultId), backend.scanNotes(id, vaultId)]);
     setSaved(c);
     setDraft(c);
     setScan(s);
     setIsNew(false);
   };
 
-  const select = async (id: string) => {
-    if (id === selectedId && !isNew) {
+  const select = async (key: string) => {
+    if (key === selectedId && !isNew) {
       if (mobile) setMobileView("detail");
       return;
     }
-    confirmDiscard(() => void openSelected(id));
+    confirmDiscard(() => void openSelected(key));
   };
 
   // Enter in the search box: select the first match and hand the keyboard to the list. Looks the list up
@@ -307,7 +312,7 @@ function MainWindow(props: {
       const fresh = await backend.listContacts(query, letter === "All" ? null : letter);
       if (fresh.length === 0) return;
       const wasDirty = dirty;
-      await select(fresh[0].id);
+      await select(contactKey(fresh[0]));
       // With unsaved edits the "Discard changes?" dialog is up; leave the keyboard to it.
       if (!wasDirty) document.getElementById("contact-table")?.focus({ preventScroll: true });
     } catch (e) {
@@ -315,11 +320,11 @@ function MainWindow(props: {
     }
   };
 
-  const openSelected = async (id: string) => {
+  const openSelected = async (key: string) => {
     try {
-      setSelectedId(id);
+      setSelectedId(key);
       setTab("Overview");
-      await load(id);
+      await load(key);
       if (mobile) setMobileView("detail");
     } catch (e) {
       notify(errorText(e));
@@ -328,7 +333,7 @@ function MainWindow(props: {
 
   // Auto-select the first contact on desktop.
   useEffect(() => {
-    if (!mobile && !selectedId && !isNew && list.length > 0) select(list[0].id);
+    if (!mobile && !selectedId && !isNew && list.length > 0) select(contactKey(list[0]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, mobile]);
 
@@ -336,6 +341,7 @@ function MainWindow(props: {
 
   const startNew = () => {
     const c = newContact();
+    c.vault_id = vault.vault_id;
     setSelectedId(null);
     setSaved(c);
     setDraft(c);
@@ -349,11 +355,11 @@ function MainWindow(props: {
     if (!draft) return;
     try {
       const c = await backend.saveContact(draft);
-      setSelectedId(c.id);
+      setSelectedId(contactKey(c));
       setSaved(c);
       setDraft(c);
       setIsNew(false);
-      setScan(await backend.scanNotes(c.id));
+      setScan(await backend.scanNotes(c.id, c.vault_id));
       await refreshList();
       props.setVault({ ...vault, contact_count: isNew ? vault.contact_count + 1 : vault.contact_count });
       notify("Saved");
@@ -366,6 +372,7 @@ function MainWindow(props: {
   const onDelete = () => {
     if (!saved || isNew) return;
     const id = saved.id;
+    const vaultId = saved.vault_id;
     const name = [saved.first_name, saved.last_name].filter(Boolean).join(" ") || saved.company || "this contact";
     setConfirm({
       title: "Move to Recently Deleted?",
@@ -377,13 +384,13 @@ function MainWindow(props: {
       ),
       confirmLabel: "Move to Trash",
       danger: true,
-      onConfirm: () => void trashContact(id),
+      onConfirm: () => void trashContact(id, vaultId),
     });
   };
 
-  const trashContact = async (id: string) => {
+  const trashContact = async (id: string, vaultId?: string) => {
     try {
-      await backend.trashContact(id);
+      await backend.trashContact(id, vaultId);
       setSelectedId(null);
       setSaved(null);
       setDraft(null);
@@ -425,10 +432,10 @@ function MainWindow(props: {
   const onExtract = async (s: CredentialSuggestion) => {
     if (!saved) return;
     try {
-      const c = await backend.extractCredential(saved.id, s);
+      const c = await backend.extractCredential(saved.id, s, saved.vault_id);
       setSaved(c);
       setDraft(c);
-      setScan(await backend.scanNotes(c.id));
+      setScan(await backend.scanNotes(c.id, c.vault_id));
       await refreshList();
       notify(
         `Saved "${s.label}" as a secure login. In the note, only the ${s.is_pin ? "PIN" : "password"} was replaced with [moved to Login: …]; the rest of the note is unchanged.`,
@@ -442,10 +449,10 @@ function MainWindow(props: {
     if (!saved) return;
     const n = scan?.already_moved ?? 0;
     try {
-      const c = await backend.cleanMovedSecrets(saved.id);
+      const c = await backend.cleanMovedSecrets(saved.id, saved.vault_id);
       setSaved(c);
       setDraft(c);
-      setScan(await backend.scanNotes(c.id));
+      setScan(await backend.scanNotes(c.id, c.vault_id));
       await refreshList();
       notify(
         `Removed ${n} already-moved password${n === 1 ? "" : "s"} from the notes. Each was replaced with [moved to Login: …]; the rest of the note is unchanged.`,
@@ -654,6 +661,11 @@ function MainWindow(props: {
       onRenamedOpen={(v) => props.setVault(v)}
       onNew={startNewVault}
       onOpenExisting={openExistingAction}
+      openVault={vault}
+      onLinked={async (v) => {
+        props.setVault(v);
+        await refreshList();
+      }}
     />
   );
 
@@ -782,6 +794,63 @@ function MainWindow(props: {
     <div className={`app ${mobile ? "mobile" : "desktop"}`}>
       {topBar}
       <VaultWarnings syncRejected={syncRejected} quarantined={vault.quarantined ?? []} />
+      {(vault.link_notices ?? []).map((n) => (
+        <div key={n.target_vault_id} className="banner warn link-notice" role="status">
+          <span>{n.message}</span>
+          <span className="vault-confirm-actions">
+            {n.problem === "unlock_failed" && relinkId !== n.target_vault_id && (
+              <button onClick={() => setRelinkId(n.target_vault_id)}>Re-enter password</button>
+            )}
+            {n.problem === "unlock_failed" && relinkId === n.target_vault_id && (
+              <form
+                className="vault-rename"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!relinkPw) return;
+                  void backend
+                    .relinkVault(n.target_vault_id, relinkPw)
+                    .then(async (v) => {
+                      setRelinkId(null);
+                      setRelinkPw("");
+                      props.setVault(v);
+                      await refreshList();
+                      notify(`Unlocked ${n.display_name || "the linked vault"}.`);
+                    })
+                    .catch((e) => notify(errorText(e)));
+                }}
+              >
+                <input
+                  type="password"
+                  value={relinkPw}
+                  onChange={(e) => setRelinkPw(e.target.value)}
+                  aria-label={`${n.display_name || "Linked vault"} master password`}
+                  autoComplete="off"
+                />
+                <button className="primary" type="submit" disabled={!relinkPw}>
+                  Unlock
+                </button>
+                <button type="button" onClick={() => setRelinkId(null)}>
+                  Cancel
+                </button>
+              </form>
+            )}
+            <button
+              onClick={() =>
+                void backend
+                  .unlinkVault(n.target_vault_id)
+                  .then(async (v) => {
+                    props.setVault(v);
+                    await refreshList();
+                    notify(`Unlinked ${n.display_name || "the vault"}.`);
+                  })
+                  .catch((e) => notify(errorText(e)))
+              }
+            >
+              Unlink
+            </button>
+          </span>
+        </div>
+      ))}
       {mobile ? (
         mobileView === "list" || !draft ? (
           <main className="mobile-main">
@@ -884,6 +953,7 @@ function MainWindow(props: {
       {dialog === "share" && saved && (
         <MoveDialog
           contact={saved}
+          vaultId={saved.vault_id}
           onClose={() => setDialog(null)}
           onDone={async (result) => {
             setDialog(null);
@@ -906,20 +976,39 @@ function MainWindow(props: {
               scheduleSync();
               return;
             }
-            // Moved: the contact is gone from this vault. Pick the neighbour.
-            const goneId = saved.id;
-            const idx = list.findIndex((x) => x.id === goneId);
-            const neighbours = list.filter((x) => x.id !== goneId);
-            const next = idx >= 0 ? (neighbours[idx] ?? neighbours[idx - 1]) : undefined;
-            setSelectedId(null);
-            setSaved(null);
-            setDraft(null);
-            setScan(null);
-            setMobileView("list");
+            // Moved into a linked vault: the contact stays in this list under that vault's badge.
             try {
               const fresh = await backend.listContacts(query, letter === "All" ? null : letter);
               setList(fresh);
-              const pick = next && fresh.some((x) => x.id === next.id) ? next.id : fresh[0]?.id;
+              const still = fresh.find(
+                (x) =>
+                  x.linked &&
+                  x.vault_name === name &&
+                  x.company === saved.company &&
+                  x.last_name === saved.last_name &&
+                  x.first_name === saved.first_name,
+              );
+              if (still) {
+                const key = contactKey(still);
+                setSelectedId(key);
+                await load(key);
+                notify(`Moved to "${name}". It stays in this list.`);
+                scheduleSync();
+                const info = await backend.vaultInfo();
+                if (info) props.setVault(info);
+                return;
+              }
+              // Moved into an unlinked vault: the contact is gone from this list. Pick the neighbour.
+              const goneKey = contactKey(saved);
+              const idx = list.findIndex((x) => contactKey(x) === goneKey);
+              const neighbours = list.filter((x) => contactKey(x) !== goneKey);
+              const next = idx >= 0 ? (neighbours[idx] ?? neighbours[idx - 1]) : undefined;
+              setSelectedId(null);
+              setSaved(null);
+              setDraft(null);
+              setScan(null);
+              setMobileView("list");
+              const pick = next && fresh.some((x) => contactKey(x) === contactKey(next)) ? contactKey(next) : fresh[0] ? contactKey(fresh[0]) : undefined;
               if (pick && !mobile) {
                 setSelectedId(pick);
                 await load(pick);
@@ -927,10 +1016,8 @@ function MainWindow(props: {
             } catch (e) {
               notify(errorText(e));
             }
-            props.setVault({
-              ...vault,
-              contact_count: Math.max(0, vault.contact_count - (result.source_removed ? 1 : 0)),
-            });
+            const info = await backend.vaultInfo().catch(() => null);
+            if (info) props.setVault(info);
             notify(`Moved to "${name}".`);
             scheduleSync();
           }}

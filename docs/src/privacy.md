@@ -16,4 +16,5 @@ The full policy is in [PRIVACY.md](https://github.com/mjoconr/rContact/blob/main
 - Everything is encrypted: names, companies, addresses, phones, notes, logins, and the vault name.
 - The vault file on disk holds only encrypted data.
 - Data is decrypted only while the vault is unlocked.
+- Linking a shared vault stores that vault's data key wrapped with your vault's key. The wrapped key is encrypted like every other record. The linked vault never receives your vault's key.
 - rContact is a personal project and has not had an independent security audit.

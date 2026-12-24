@@ -12,9 +12,11 @@
 //! * [`lock`]    – daily / idle vault lock rules and per-device lock settings
 //! * [`redact`]  – keeps login passwords out of contacts sent to the UI
 //! * [`sync`]    – wire types + offline-first sync client for the rVaultSync server
+//! * [`links`]   – linked shared vaults shown inline in the main contact list
 
 pub mod crypto;
 pub mod error;
+pub mod links;
 pub mod lock;
 pub mod merge;
 pub mod model;

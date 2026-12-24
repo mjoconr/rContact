@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use rcontact_core::sse::SyncEvent;
-use rcontact_core::sync::{self, EventsError, SyncClient, SyncReport};
+use rcontact_core::sync::{EventsError, SyncClient, SyncReport};
 use rcontact_core::vault::SyncConfig;
 use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
@@ -79,7 +79,7 @@ pub fn needs_pull(server_seq: i64, local_last_seq: i64) -> bool {
 
 /// Handle to the (at most one) running watcher plus the sync-in-progress counter.
 pub struct LiveSync {
-    task: StdMutex<Option<JoinHandle<()>>>,
+    task: StdMutex<Vec<JoinHandle<()>>>,
     /// Wakes a watcher that is sleeping in backoff or parked after a 401/403.
     wake: Arc<Notify>,
     /// Number of syncs currently running or queued on the vault lock.
@@ -89,7 +89,7 @@ pub struct LiveSync {
 impl Default for LiveSync {
     fn default() -> Self {
         Self {
-            task: StdMutex::new(None),
+            task: StdMutex::new(Vec::new()),
             wake: Arc::new(Notify::new()),
             running: AtomicUsize::new(0),
         }
@@ -108,8 +108,10 @@ impl Drop for SyncRunning<'_> {
 impl LiveSync {
     /// Abort the watcher (vault locked / switched / sync settings changed).
     pub fn stop(&self) {
-        if let Some(h) = self.task.lock().ok().and_then(|mut t| t.take()) {
-            h.abort();
+        if let Ok(mut t) = self.task.lock() {
+            for h in t.drain(..) {
+                h.abort();
+            }
         }
     }
 
@@ -135,9 +137,7 @@ impl LiveSync {
 
     fn install(&self, handle: JoinHandle<()>) {
         if let Ok(mut t) = self.task.lock() {
-            if let Some(old) = t.replace(handle) {
-                old.abort();
-            }
+            t.push(handle);
         }
     }
 }
@@ -154,12 +154,25 @@ pub async fn restart(app: &AppHandle) {
             Some((v.vault_id().to_string(), cfg))
         })
     };
-    let Some((vault_id, cfg)) = target else {
-        return;
-    };
     let wake = state.live.wake.clone();
-    let handle = tauri::async_runtime::spawn(watch(app.clone(), wake, vault_id, cfg));
-    state.live.install(handle);
+    if let Some((vault_id, cfg)) = target {
+        let handle = tauri::async_runtime::spawn(watch(app.clone(), wake.clone(), vault_id, cfg));
+        state.live.install(handle);
+    }
+    let linked_targets: Vec<(String, SyncConfig)> = {
+        let linked = state.linked.lock().unwrap();
+        linked
+            .values()
+            .filter_map(|v| {
+                let cfg = v.sync_config().ok().flatten()?;
+                Some((v.vault_id().to_string(), cfg))
+            })
+            .collect()
+    };
+    for (vault_id, cfg) in linked_targets {
+        let handle = tauri::async_runtime::spawn(watch(app.clone(), wake.clone(), vault_id, cfg));
+        state.live.install(handle);
+    }
 }
 
 /// Run one quiet sync on behalf of the watcher. Returns `false` when it was
@@ -169,25 +182,13 @@ async fn quiet_sync(app: &AppHandle, server_seq: i64) {
     let Some(_running) = state.live.try_begin_quiet() else {
         return; // a manual or foreground sync is already doing the work
     };
-    let mut guard = state.vault.lock().await;
-    let Some(v) = guard.as_mut() else {
-        return;
-    };
-    // Re-check under the lock: another sync may have pulled this already.
-    if !needs_pull(server_seq, v.last_seq().unwrap_or(0)) {
-        return;
-    }
-    let Ok(Some(cfg)) = v.sync_config() else {
-        return;
-    };
-    let Ok(client) = SyncClient::from_config(&cfg) else {
-        return;
-    };
-    let report = match sync::sync_vault(v, &client).await {
+    // Sync whichever open vault this event belongs to (main or linked), then
+    // also sync the others so the combined list stays current.
+    let report = match crate::linked_session::sync_main_and_linked(&state, false).await {
         Ok(r) => r,
-        Err(_) => return, // quiet: offline / busy server; the next trigger retries
+        Err(_) => return,
     };
-    drop(guard);
+    let _ = server_seq;
     if let Some(update) = RemoteUpdate::from_report(&report) {
         let _ = app.emit(REMOTE_UPDATED_EVENT, update);
     }
@@ -200,8 +201,17 @@ async fn sleep_or_wake(wake: &Notify, delay: Duration) {
     }
 }
 
-async fn local_seq(app: &AppHandle) -> Option<i64> {
+async fn local_seq_for(app: &AppHandle, vault_id: Option<&str>) -> Option<i64> {
     let state = app.state::<AppState>();
+    if let Some(id) = vault_id {
+        let main = state.vault.lock().await;
+        if main.as_ref().is_some_and(|v| v.vault_id() == id) {
+            return main.as_ref().map(|v| v.last_seq().unwrap_or(0));
+        }
+        drop(main);
+        let linked = state.linked.lock().unwrap();
+        return linked.get(id).map(|v| v.last_seq().unwrap_or(0));
+    }
     let guard = state.vault.lock().await;
     guard.as_ref().map(|v| v.last_seq().unwrap_or(0))
 }
@@ -232,7 +242,7 @@ async fn watch(app: AppHandle, wake: Arc<Notify>, vault_id: String, cfg: SyncCon
                     if matches!(ev, SyncEvent::Ready { .. }) {
                         attempt = 0;
                     }
-                    let Some(local) = local_seq(&app).await else {
+                    let Some(local) = local_seq_for(&app, Some(&vault_id)).await else {
                         return; // vault was locked underneath us
                     };
                     if needs_pull(ev.seq(), local) {
