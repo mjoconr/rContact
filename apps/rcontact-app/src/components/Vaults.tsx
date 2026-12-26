@@ -6,9 +6,14 @@
 // its vault list file and starts on it.
 import { useCallback, useEffect, useState } from "react";
 import { backend, errorText } from "../api";
+import { useIsMobileApp } from "../hooks";
 import type { KnownVaults, LinkTarget, VaultFile, VaultInfo } from "../types";
 import { Field } from "./Field";
 import { vaultMenu, vaultMenuAction } from "../vaultMenu";
+
+/** Mobile wording: the sandbox folder is not a path the user can open. */
+export const MOBILE_NEW_VAULTS_HINT =
+  "New vaults are stored privately on this device. Each vault has its own master password, Face ID / Touch ID / PIN unlock, and sync settings.";
 
 /** The vault list (including removed vaults) and which one to select first, reloadable after changes. */
 export function useKnownVaults(): { known: KnownVaults | null; reload: () => Promise<KnownVaults | null> } {
@@ -100,7 +105,14 @@ export function VaultManager(p: {
   openVault?: VaultInfo | null;
   /** After link / unlink / re-unlock, so the contact list can refresh. */
   onLinked?: (v: VaultInfo) => void;
+  /**
+   * iPhone / Android app: hide sandbox file paths. Omit in the running app
+   * (detected from platform_info). Tests pass true or false explicitly.
+   */
+  mobileApp?: boolean;
 }) {
+  const detectedMobileApp = useIsMobileApp();
+  const mobileApp = p.mobileApp ?? detectedMobileApp;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [label, setLabel] = useState("");
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
@@ -187,9 +199,11 @@ export function VaultManager(p: {
                     <b>{v.label}</b>
                     {isOpen && <span className="vault-tag on">Open</span>}
                     {v.external && <span className="vault-tag">Outside the vault folder</span>}
-                    <div className="vault-path" title={v.path}>
-                      {v.path}
-                    </div>
+                    {!mobileApp && (
+                      <div className="vault-path" title={v.path}>
+                        {v.path}
+                      </div>
+                    )}
                     <div className="vault-when">{when(v.last_opened)}</div>
                   </div>
                   <div className="vault-actions">
@@ -258,7 +272,7 @@ export function VaultManager(p: {
                 <div className="vault-row">
                   <div className="vault-main">
                     <span>{v.label}</span>
-                    <div className="vault-path">{v.path}</div>
+                    {!mobileApp && <div className="vault-path">{v.path}</div>}
                   </div>
                   <div className="vault-actions">
                     <button onClick={() => void act(() => backend.restoreVault(v.path))} disabled={busy}>
@@ -379,7 +393,8 @@ export function VaultManager(p: {
           {p.onOpenExisting && <button onClick={p.onOpenExisting}>📂 Open Existing Vault…</button>}
         </div>
       )}
-      {p.known?.folder && (
+      {mobileApp && p.known && <p className="hint">{MOBILE_NEW_VAULTS_HINT}</p>}
+      {!mobileApp && p.known?.folder && (
         <p className="hint">
           New vaults are created in <span className="mono">{p.known.folder}</span>. Each vault has its own master password, Touch
           ID / Face ID / PIN unlock and sync settings.

@@ -37,7 +37,7 @@ Picking another vault **locks** the current vault and takes you to the unlock sc
 
 ## Managing vaults
 
-**Manage Vaults** is in the vault menu, on the unlock screen (**Manage vaults…**) and in **Settings → Vaults**. For each vault it shows the name, where the file is and when it was last opened on this device, with these buttons:
+**Manage Vaults** is in the vault menu, on the unlock screen (**Manage vaults…**) and in **Settings → Vaults**. For each vault it shows the name and when it was last opened on this device. On a computer it also shows where the file is. On iPhone, iPad and Android the vaults stay in the app's private storage, so those file paths are not shown. Each vault has these buttons:
 
 - **Switch** (or **Select** on the unlock screen) opens that vault.
 - **Rename** changes the name. Renaming the **open** vault changes the vault's own name, and the new name syncs to your other devices. Renaming any other vault only changes the name shown on this device.
