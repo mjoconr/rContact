@@ -2647,7 +2647,14 @@ fn enchant_dictionaries() -> Vec<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Single instance (desktop): must be the first plugin registered. Starting
+    // the app again while the window is hidden brings the existing window back.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        desktop_shell::show_main_window(app);
+    }));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init());
@@ -2664,8 +2671,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     // Native voice search for the search box (iPhone; reports unavailable on desktop).
     let builder = builder.plugin(tauri_plugin_voice_search::init());
-    // Close-to-tray, the tray / menu-bar icon and the desktop menus exist only
-    // on Windows, macOS and Linux. Mobile builds skip this so they still compile.
+    // Close hides the window on desktop. Windows and Linux also get a tray
+    // icon; macOS uses the Dock instead. Mobile builds skip this so they still compile.
     #[cfg(desktop)]
     let builder = builder
         .menu(desktop_shell::app_menu)
@@ -2675,7 +2682,7 @@ pub fn run() {
         .manage(AppState::default())
         .setup(|app| {
             spawn_auto_lock(app.handle().clone());
-            #[cfg(desktop)]
+            #[cfg(all(desktop, not(target_os = "macos")))]
             desktop_shell::setup_tray(app.handle())?;
             #[cfg(target_os = "linux")]
             enable_spell_checking(app.handle());

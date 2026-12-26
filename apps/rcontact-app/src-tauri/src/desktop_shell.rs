@@ -1,10 +1,14 @@
-//! Desktop close-to-tray: hiding the window keeps the process (and vault
-//! auto-lock) running. The app really exits only from File → Exit/Quit, the
-//! macOS app-menu Quit / Cmd+Q, or Quit on the tray / menu-bar icon.
+//! Desktop close-to-background: hiding the window keeps the process (and vault
+//! auto-lock) running. On Windows and Linux a tray icon can show the window or
+//! quit. On macOS there is no menu-bar icon: the Dock brings the window back,
+//! and Quit / Cmd+Q / the Dock's Quit really exits.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+#[cfg(all(desktop, not(target_os = "macos")))]
+use tauri::menu::MenuItem;
+use tauri::menu::{Menu, MenuEvent, PredefinedMenuItem, Submenu};
+#[cfg(all(desktop, not(target_os = "macos")))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, Window, WindowEvent};
 
@@ -12,10 +16,11 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow, Window, WindowEvent};
 /// close request is allowed to destroy the window.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
+#[cfg(all(desktop, not(target_os = "macos")))]
 const TRAY_SHOW: &str = "tray-show";
+#[cfg(all(desktop, not(target_os = "macos")))]
 const TRAY_QUIT: &str = "tray-quit";
-#[cfg(not(target_os = "macos"))]
-const FILE_QUIT: &str = "file-quit";
+const QUIT_ID: &str = "quit";
 
 /// Native menu: macOS keeps the usual app / Edit / Window items (Quit really
 /// exits). Windows and Linux get File → Exit/Quit so there is a menu path out.
@@ -32,6 +37,7 @@ pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
 #[cfg(target_os = "macos")]
 fn macos_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    use tauri::menu::MenuItem;
     let app_menu = Submenu::with_items(
         app,
         "rContact",
@@ -43,7 +49,8 @@ fn macos_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::show_all(app, None)?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, None)?,
+            // Custom item so Cmd+Q calls exit even though close only hides.
+            &MenuItem::with_id(app, QUIT_ID, "Quit rContact", true, Some("Cmd+Q"))?,
         ],
     )?;
     let file = Submenu::with_items(
@@ -65,14 +72,9 @@ fn macos_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Menu::with_items(app, &[&app_menu, &file, &edit, &window])
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(desktop, not(target_os = "macos")))]
 fn windows_linux_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let quit_label = if cfg!(target_os = "windows") {
-        "Exit"
-    } else {
-        "Quit"
-    };
-    let quit = MenuItem::with_id(app, FILE_QUIT, quit_label, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, QUIT_ID, "Exit", true, Some("CmdOrCtrl+Q"))?;
     let file = Submenu::with_items(app, "File", true, &[&quit])?;
     let edit = edit_menu(app)?;
     Menu::with_items(app, &[&file, &edit])
@@ -95,9 +97,11 @@ fn edit_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Submenu<R>> {
     )
 }
 
-/// Tray / menu-bar icon using the bundled app icon. Show and Quit are on the
-/// menu; a left click shows and focuses the main window where the OS delivers
-/// click events (Linux AppIndicator typically does not).
+/// Windows / Linux tray icon using the bundled app icon. Show and Quit are on
+/// the menu; a left click shows and focuses the main window where the OS
+/// delivers click events (Linux AppIndicator typically does not). macOS has
+/// no tray / menu-bar icon.
+#[cfg(all(desktop, not(target_os = "macos")))]
 pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, TRAY_SHOW, "Show", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, TRAY_QUIT, "Quit", true, None::<&str>)?;
@@ -119,16 +123,18 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
-    tray.build(app)?;
+    let tray = tray.build(app)?;
+    app.manage(tray);
     Ok(())
 }
 
 pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     match event.id().as_ref() {
+        #[cfg(all(desktop, not(target_os = "macos")))]
         TRAY_SHOW => show_main_window(app),
+        #[cfg(all(desktop, not(target_os = "macos")))]
         TRAY_QUIT => request_quit(app),
-        #[cfg(not(target_os = "macos"))]
-        FILE_QUIT => request_quit(app),
+        QUIT_ID => request_quit(app),
         _ => {}
     }
 }
@@ -168,7 +174,8 @@ fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     app.exit(0);
 }
 
-fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+/// Show, unminimise and focus the main window (tray, Dock reopen, second launch).
+pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(target_os = "macos")]
     {
         let _ = app.show();

@@ -27,7 +27,7 @@ An Android build exists and is produced by the project's release workflow as a s
 
 ## Closing and quitting (desktop)
 
-Closing the rContact window hides it; the app keeps running in the background (system tray on Windows and Linux, menu bar on macOS). Auto-lock still applies. To show the window, use the tray / menu-bar icon (or the Dock on macOS). To quit, use **File → Exit** or **File → Quit**, macOS **Quit** / **Cmd+Q**, or **Quit** on the tray menu. See [Closing the window](vaults.md#closing-the-window-desktop).
+Closing the rContact window hides it; the app keeps running in the background. Auto-lock still applies. Starting rContact again brings the hidden window back instead of opening a second copy. On Windows and Linux a tray icon can show the window or quit, and **File → Exit** / **Ctrl+Q** quits. On macOS there is no menu-bar icon: click the Dock icon to show the window, and use **Quit**, **Cmd+Q**, or the Dock's **Quit** to exit. See [Closing the window](vaults.md#closing-the-window-desktop).
 
 ## Automatic updates (desktop)
 
