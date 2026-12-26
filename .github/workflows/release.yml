@@ -49,9 +49,37 @@ env:
   HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
 
 jobs:
+  # Refuse to build or publish a release whose commit is not on origin/main.
+  # Same rule as agent-comms scripts/main_guard.py: a tag on an unmerged branch
+  # must never become an artifact. Runs first; every build/publish job depends on
+  # it so an unmerged commit is refused before anything is built or uploaded.
+  main_guard:
+    name: Require release commit on origin/main
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null; then
+            SHA="$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")"
+          else
+            SHA="${GITHUB_SHA}"
+          fi
+          echo "release commit: ${SHA}"
+          git fetch --quiet --prune origin main
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "refusing: ${SHA} is not on origin/main; merge it first" >&2
+            exit 1
+          fi
+
   # Create (or reuse) one draft release up front so the parallel matrix jobs
   # below all upload into the same release instead of racing to create it.
   create-release:
+    needs: [main_guard]
     name: Create draft release
     if: ${{ !inputs.ios_only && !inputs.android_only }}
     runs-on: ubuntu-22.04
@@ -202,6 +230,7 @@ jobs:
   # Run it alone (no release, no desktop builds) via "Run workflow" with
   # ios_only ticked.
   ios-testflight:
+    needs: [main_guard]
     name: iOS build + TestFlight upload
     # xcode-27 (macOS 27) ships Xcode 27 with the iOS 27 SDK. macos-latest is
     # macOS 26 with Xcode 26, which builds with the iOS 26 SDK and gets
@@ -533,6 +562,7 @@ jobs:
   # versionCode = run_number * 100 + run_attempt (same scheme as the iOS build
   # number), so every run and re-run is higher than the last.
   android:
+    needs: [main_guard]
     name: Android build (.aab)
     if: ${{ !inputs.ios_only }}
     runs-on: ubuntu-24.04
@@ -676,6 +706,7 @@ jobs:
 
   # Standalone command-line binaries (no GUI libraries needed).
   cli:
+    needs: [main_guard]
     name: CLI (${{ matrix.target }})
     if: ${{ !inputs.ios_only && !inputs.android_only }}
     runs-on: ${{ matrix.os }}
