@@ -19,7 +19,8 @@ import { useIsMobileApp } from "../hooks";
 import { Modal } from "./Modal";
 import { DeleteVaultDialog } from "./DeleteVaultDialog";
 import { ConnectVaultDialog, PairDeviceDialog, ScanOverlay } from "./Pairing";
-import { CreatorAndJoinPanel, SharingMembersPanel } from "./Sharing";
+import { CreatorAndJoinPanel } from "./Sharing";
+import { SharedVaultsPanel } from "./SharedVaults";
 import type { Updater } from "./UpdateDialog";
 import { isMemberVault } from "../types";
 
@@ -344,7 +345,7 @@ function InviteCard(props: { onApplied: (o: InviteOutcome) => void }) {
   );
 }
 
-export type SettingsTab = "general" | "security" | "sync" | "backup" | "vaults" | "about";
+export type SettingsTab = "general" | "sync" | "shared" | "security" | "backup" | "vaults" | "about";
 
 export function SettingsDialog(props: {
   vault: VaultInfo;
@@ -567,8 +568,9 @@ export function SettingsDialog(props: {
   const [addressLookup, setAddressLookup] = useState(loadAddressLookupEnabled);
   const tabs: [SettingsTab, string][] = [
     ["general", "General"],
-    ["security", "Security"],
     ["sync", "Sync"],
+    ["shared", "Shared"],
+    ["security", "Security"],
     ["backup", mobileApp ? "Backup" : "Backup & Import"],
     ["vaults", "Vaults"],
     ["about", "About"],
@@ -749,6 +751,19 @@ export function SettingsDialog(props: {
           )}
           {msgFrom === "sync" && msg && <p className="ok">{msg}</p>}
           {msgFrom === "sync" && err && <p className="error">{err}</p>}
+        </div>
+      )}
+
+      {tab === "shared" && (
+        <div className="settings-pane" role="tabpanel" id="settings-pane-shared" aria-labelledby="settings-tab-shared">
+          <SharedVaultsPanel
+            vault={props.vault}
+            notify={props.notify}
+            onVaultUpdated={(v) => props.onVaultUpdated?.(v)}
+            onMainWiped={() => {
+              props.onVaultDeleted(props.vault.name);
+            }}
+          />
           <CreatorAndJoinPanel
             vault={props.vault}
             notify={props.notify}
@@ -761,18 +776,6 @@ export function SettingsDialog(props: {
               props.notify("Shared vault joined.");
             }}
           />
-          <SharingMembersPanel
-            vault={props.vault}
-            notify={props.notify}
-            onWiped={() => {
-              props.onVaultDeleted(props.vault.name);
-            }}
-          />
-          {isMemberVault(props.vault.sync_role) && (
-            <p className="hint">
-              This is a shared member vault. Bulk export, backup, and moving contacts out are turned off.
-            </p>
-          )}
         </div>
       )}
 

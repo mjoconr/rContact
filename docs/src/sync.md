@@ -25,16 +25,18 @@ On iPhone and iPad, **.MDB** import is not available; bring vaults onto the devi
 
 ## Creator tokens and shared vaults
 
-A trusted device can save an optional **creator token** in **Settings → Sync**. The token is stored on this device only and is never shown again. With it, **Create shared vault on server** creates the vault locally, registers it on the server, and turns sync on in one step. You do not need to SSH into the server.
+A trusted device can save an optional **creator token** in **Settings → Shared**. The token is stored on this device only and is never shown again. With it, **Create Shared Vault** creates the vault locally, registers it on the server, and turns sync on in one step. You do not need to SSH into the server.
 
-The owner of a synced vault sees **Sharing & Members**:
+**Settings → Shared** lists linked shared vaults as cards. Each card shows the vault name, an Owner or Member badge, one status (**Unlocked**, **Needs re-unlock**, or **Missing on this device**), the Vault ID, and the token role with the sync server. Owners can open **Members** or **Invite**. **Unlink** stops showing that vault in this list.
+
+The owner of a synced vault sees **Sharing & Members** from **Members** or **Invite** on the card:
 
 - **Mint member invite** makes a one-time `rvault-join:v1:…` code. Copy it and send it privately. The code is shown once.
 - Active member tokens and pending invites are listed by label, role and dates. Secrets are never listed.
 - **Revoke** on a member removes that one client. Their device deletes its local copy of the shared vault.
 - **Wipe shared vault for all clients** asks twice, then deletes the vault on the server. Every client that still syncs it removes its local copy.
 
-To join, use **Join a shared vault with an invite…** on the unlock screen, or **Settings → Sync → Join a shared vault**. Enter the server address, the invite code and the shared vault's master password. The vault is stored in rContact's private folder as a member vault. If another vault is already open, you can link the shared vault into it straight away.
+To join, use **Join a shared vault with an invite…** on the unlock screen, or **Settings → Shared → Join with Invite**. Enter the server address, the invite code and the shared vault's master password. The vault is stored in rContact's private folder as a member vault. If another vault is already open, you can link the shared vault into it straight away.
 
 See [Shared vaults: owner and member](vaults.md#shared-vaults-owner-and-member) for what a member can and cannot do.
 

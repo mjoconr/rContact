@@ -243,6 +243,13 @@ export interface LinkedVaultView {
   name: string;
   unlocked: boolean;
   sync_role?: "owner" | "member" | string;
+  /** True when the linked vault has its own sync server and token. */
+  has_sync?: boolean;
+  /** Sync server address of the linked vault, when it is unlocked and synced. */
+  server_url?: string;
+  has_token?: boolean;
+  /** Active contacts in the linked vault, when it is unlocked. */
+  contact_count?: number;
 }
 
 export interface LinkNotice {

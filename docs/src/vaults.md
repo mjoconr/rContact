@@ -60,7 +60,7 @@ If the owner revokes a member, or wipes the shared vault, rContact deletes that 
 If several people share a vault, for example a **Company Vault**, you can **link** it to the vault you have open. Its contacts then appear in your contact list, mixed in with your own, and each shared contact shows a small badge with the linked vault's name.
 
 1. Open your own vault.
-2. Open **Settings → Vaults** or **Manage Vaults**.
+2. Open **Settings → Shared** (or **Manage Vaults**).
 3. Under **Linked shared vaults**, pick the other vault and type **that vault's** master password once.
 4. Press **Link vault**.
 
@@ -70,7 +70,7 @@ A vault cannot be linked to itself, and rContact refuses a link that would make 
 
 **Unlink** stops showing the shared contacts in this list. Neither vault is deleted, and no contacts are removed.
 
-When you unlock your vault, linked vaults on this device unlock with it. If a linked vault is missing on this device, or its password no longer opens it, your vault still opens. A notice explains the problem and offers **Re-enter password** or **Unlink**. Locking or switching vaults locks the linked vaults as well.
+When you unlock your vault, linked vaults on this device unlock with it. If a linked vault is missing on this device, or its password no longer opens it, your vault still opens. A notice explains the problem and offers **Re-enter password** or **Unlink**. **Settings → Shared** shows one status per linked vault: **Unlocked**, **Needs re-unlock**, or **Missing on this device**. Locking or switching vaults locks the linked vaults as well.
 
 ## Locking
 

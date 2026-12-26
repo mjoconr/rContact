@@ -72,6 +72,17 @@ pub struct LinkedVaultView {
     /// `owner` or `member` when the linked vault is unlocked.
     #[serde(default)]
     pub sync_role: String,
+    /// True when the unlocked linked vault has its own sync settings.
+    #[serde(default)]
+    pub has_sync: bool,
+    /// Sync server address (never the token). Empty when unknown or not synced.
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub has_token: bool,
+    /// Active contacts, when the linked vault is unlocked.
+    #[serde(default)]
+    pub contact_count: usize,
 }
 
 pub async fn linked_views(state: &AppState) -> Vec<LinkedVaultView> {
@@ -84,6 +95,7 @@ pub async fn linked_views(state: &AppState) -> Vec<LinkedVaultView> {
         .into_iter()
         .map(|l| {
             let opened = linked.get(&l.target_vault_id);
+            let sync = opened.and_then(|v| v.sync_config().ok().flatten());
             LinkedVaultView {
                 unlocked: opened.is_some(),
                 name: opened
@@ -94,6 +106,13 @@ pub async fn linked_views(state: &AppState) -> Vec<LinkedVaultView> {
                     .and_then(|v| v.sync_role().ok())
                     .map(|r| r.as_str().to_string())
                     .unwrap_or_else(|| "owner".into()),
+                has_sync: sync.as_ref().is_some_and(|c| !c.token.is_empty()),
+                server_url: sync
+                    .as_ref()
+                    .map(|c| c.server_url.clone())
+                    .unwrap_or_default(),
+                has_token: sync.as_ref().is_some_and(|c| !c.token.is_empty()),
+                contact_count: opened.map(|v| v.contact_count()).unwrap_or(0),
                 vault_id: l.target_vault_id,
             }
         })

@@ -193,11 +193,11 @@ export interface Backend {
     name: string,
     linkIntoOpen: boolean,
   ): Promise<VaultInfo>;
-  listSharing(): Promise<SharingView>;
-  mintMemberInvite(label?: string): Promise<MintedInviteView>;
-  revokeMemberInvite(inviteId: string): Promise<SharingView>;
-  revokeMemberToken(tokenId: string): Promise<SharingView>;
-  wipeSharedVault(): Promise<void>;
+  listSharing(vaultId?: string | null): Promise<SharingView>;
+  mintMemberInvite(label?: string, vaultId?: string | null): Promise<MintedInviteView>;
+  revokeMemberInvite(inviteId: string, vaultId?: string | null): Promise<SharingView>;
+  revokeMemberToken(tokenId: string, vaultId?: string | null): Promise<SharingView>;
+  wipeSharedVault(vaultId?: string | null): Promise<void>;
   /** Ask where to save, then write a JSON / CSV / vCard export. Returns the path or null if cancelled. */
   exportContacts(format: "json" | "csv" | "vcard", suggestedName: string): Promise<string | null>;
   /** iPhone/Android: open the camera and resolve with the scanned QR text. */
@@ -347,11 +347,11 @@ function createTauriBackend(): Backend {
     createSharedVault: (name, password, label) => call("create_shared_vault", { name, password, label: label ?? null }),
     joinSharedVault: (serverUrl, joinCode, password, name, linkIntoOpen) =>
       call("join_shared_vault", { serverUrl, joinCode, password, name, linkIntoOpen }),
-    listSharing: () => call("list_sharing"),
-    mintMemberInvite: (label) => call("mint_member_invite", { label: label ?? null }),
-    revokeMemberInvite: (inviteId) => call("revoke_member_invite", { inviteId }),
-    revokeMemberToken: (tokenId) => call("revoke_member_token", { tokenId }),
-    wipeSharedVault: () => call("wipe_shared_vault"),
+    listSharing: (vaultId) => call("list_sharing", { vaultId: vaultId ?? null }),
+    mintMemberInvite: (label, vaultId) => call("mint_member_invite", { label: label ?? null, vaultId: vaultId ?? null }),
+    revokeMemberInvite: (inviteId, vaultId) => call("revoke_member_invite", { inviteId, vaultId: vaultId ?? null }),
+    revokeMemberToken: (tokenId, vaultId) => call("revoke_member_token", { tokenId, vaultId: vaultId ?? null }),
+    wipeSharedVault: (vaultId) => call("wipe_shared_vault", { vaultId: vaultId ?? null }),
     exportContacts: async (format, suggestedName) => {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const ext = format === "vcard" ? "vcf" : format;

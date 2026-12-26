@@ -29,6 +29,7 @@ export function CreatorAndJoinPanel(props: {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pane, setPane] = useState<"create" | "join" | null>(null);
 
   const reload = () =>
     backend.getCreatorConfig().then((c) => {
@@ -91,7 +92,7 @@ export function CreatorAndJoinPanel(props: {
 
   return (
     <>
-      <h3>Shared vaults</h3>
+      <h3>Create or join</h3>
       <p className="hint">
         A creator token lets this trusted device create a new shared vault on your sync server in one step.
         The token is stored on this device only and is never shown again.
@@ -117,67 +118,92 @@ export function CreatorAndJoinPanel(props: {
           </button>
         )}
       </div>
-      {cfg?.has_token && (
+      <div className="modal-actions shared-create-join" style={{ justifyContent: "flex-start" }}>
+        <button className="primary" type="button" onClick={() => setPane((p) => (p === "create" ? null : "create"))}>
+          Create Shared Vault
+        </button>
+        <button type="button" onClick={() => setPane((p) => (p === "join" ? null : "join"))}>
+          Join with Invite
+        </button>
+      </div>
+      {pane === "create" && (
         <>
           <h4>Create shared vault on server</h4>
-          <Field spellCheck autoCorrect="on" label="Vault name" value={name} onChange={setName} />
-          <Field autoCorrect="off" label="Optional label" value={label} onChange={setLabel} />
-          <Field label="Master password" type="password" value={pw} onChange={setPw} autoComplete="new-password" />
-          <Field label="Type it again" type="password" value={pw2} onChange={setPw2} autoComplete="new-password" />
+          {!cfg?.has_token && <p className="hint">Save a creator token above first, then you can create a shared vault on the server.</p>}
+          {cfg?.has_token && (
+            <>
+              <Field spellCheck autoCorrect="on" label="Vault name" value={name} onChange={setName} />
+              <Field autoCorrect="off" label="Optional label" value={label} onChange={setLabel} />
+              <Field label="Master password" type="password" value={pw} onChange={setPw} autoComplete="new-password" />
+              <Field label="Type it again" type="password" value={pw2} onChange={setPw2} autoComplete="new-password" />
+              <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
+                <button className="primary" disabled={busy} onClick={() => void createShared()}>
+                  Create shared vault on server
+                </button>
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {pane === "join" && (
+        <>
+          <h4>Join a shared vault</h4>
+          <p className="hint">Paste a member invite (`rvault-join:v1:…`) and the shared vault&apos;s master password.</p>
+          <Field autoCorrect="off" label="Sync server address" value={joinUrl} onChange={setJoinUrl} />
+          <Field autoCorrect="off" label="Member invite code" value={joinCode} onChange={setJoinCode} />
+          <Field spellCheck autoCorrect="on" label="Name on this device" value={joinName} onChange={setJoinName} />
+          <Field label="Shared vault master password" type="password" value={joinPw} onChange={setJoinPw} autoComplete="current-password" />
+          <label className="chk">
+            <input type="checkbox" checked={linkNow} onChange={(e) => setLinkNow(e.target.checked)} /> Link it into{" "}
+            <strong>{props.vault.name}</strong> after joining
+          </label>
           <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-            <button className="primary" disabled={busy} onClick={() => void createShared()}>
-              Create shared vault on server
+            <button disabled={busy} onClick={() => void joinShared()}>
+              Join shared vault
             </button>
           </div>
         </>
       )}
-
-      <h4>Join a shared vault</h4>
-      <p className="hint">Paste a member invite (`rvault-join:v1:…`) and the shared vault&apos;s master password.</p>
-      <Field autoCorrect="off" label="Sync server address" value={joinUrl} onChange={setJoinUrl} />
-      <Field autoCorrect="off" label="Member invite code" value={joinCode} onChange={setJoinCode} />
-      <Field spellCheck autoCorrect="on" label="Name on this device" value={joinName} onChange={setJoinName} />
-      <Field label="Shared vault master password" type="password" value={joinPw} onChange={setJoinPw} autoComplete="current-password" />
-      <label className="chk">
-        <input type="checkbox" checked={linkNow} onChange={(e) => setLinkNow(e.target.checked)} /> Link it into{" "}
-        <strong>{props.vault.name}</strong> after joining
-      </label>
-      <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-        <button disabled={busy} onClick={() => void joinShared()}>
-          Join shared vault
-        </button>
-      </div>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
     </>
   );
 }
 
-export function SharingMembersPanel(props: { vault: VaultInfo; notify: (msg: string) => void; onWiped: () => void }) {
+export function SharingMembersPanel(props: {
+  vault: VaultInfo;
+  vaultId?: string;
+  notify: (msg: string) => void;
+  onWiped: () => void;
+  /** When opened from a card button, scroll the matching section into view. */
+  focus?: "members" | "invite";
+}) {
   const [view, setView] = useState<SharingView | null>(null);
   const [label, setLabel] = useState("");
   const [minted, setMinted] = useState<MintedInviteView | null>(null);
   const [err, setErr] = useState("");
   const [wipeStep, setWipeStep] = useState(0);
   const owner = (props.vault.sync_role ?? "owner") !== "member" && props.vault.has_sync;
+  const vaultId = props.vaultId ?? props.vault.vault_id;
 
   const reload = () =>
     backend
-      .listSharing()
+      .listSharing(vaultId)
       .then(setView)
       .catch((e) => setErr(errorText(e)));
 
   useEffect(() => {
     if (owner) void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner, props.vault.vault_id]);
+  }, [owner, vaultId]);
 
   if (!owner) return null;
 
   const mint = async () => {
     setErr("");
     try {
-      const inv = await backend.mintMemberInvite(label.trim() || undefined);
+      const inv = await backend.mintMemberInvite(label.trim() || undefined, vaultId);
       setMinted(inv);
       setLabel("");
       await reload();
@@ -200,7 +226,13 @@ export function SharingMembersPanel(props: { vault: VaultInfo; notify: (msg: str
     <>
       <h3>Sharing &amp; Members</h3>
       <p className="hint">Invite someone with a one-time code, or revoke a single member. Secrets are never listed.</p>
-      <Field autoCorrect="off" label="Invite label (optional)" value={label} onChange={setLabel} />
+      <Field
+        autoCorrect="off"
+        label="Invite label (optional)"
+        value={label}
+        onChange={setLabel}
+        autoFocus={props.focus === "invite"}
+      />
       <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
         <button className="primary" onClick={() => void mint()}>
           Mint member invite
@@ -236,7 +268,7 @@ export function SharingMembersPanel(props: { vault: VaultInfo; notify: (msg: str
                         onClick={() => {
                           if (!window.confirm("Revoke this member? Their device will lose access and delete its local copy.")) return;
                           void backend
-                            .revokeMemberToken(t.id)
+                            .revokeMemberToken(t.id, vaultId)
                             .then(setView)
                             .catch((e) => setErr(errorText(e)));
                         }}
@@ -265,7 +297,7 @@ export function SharingMembersPanel(props: { vault: VaultInfo; notify: (msg: str
                     <button
                       onClick={() =>
                         void backend
-                          .revokeMemberInvite(i.id)
+                          .revokeMemberInvite(i.id, vaultId)
                           .then(setView)
                           .catch((e) => setErr(errorText(e)))
                       }
@@ -309,7 +341,7 @@ export function SharingMembersPanel(props: { vault: VaultInfo; notify: (msg: str
                 className="danger-outline"
                 onClick={() =>
                   void backend
-                    .wipeSharedVault()
+                    .wipeSharedVault(vaultId)
                     .then(() => props.onWiped())
                     .catch((e) => setErr(errorText(e)))
                 }
