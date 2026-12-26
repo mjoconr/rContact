@@ -3,9 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use rcontact_core::export::{export_contacts, ExportFormat};
-use rcontact_core::sync::{
-    self, CreateInviteRequest, InviteMeta, SyncClient, TokenMeta,
-};
+use rcontact_core::sync::{self, CreateInviteRequest, InviteMeta, SyncClient, TokenMeta};
 use rcontact_core::Vault;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -307,10 +305,7 @@ pub async fn revoke_member_token(
 /// Owner wipe: delete the vault on the server for every client, then remove
 /// the local copy on this device.
 #[tauri::command]
-pub async fn wipe_shared_vault(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> CmdResult<()> {
+pub async fn wipe_shared_vault(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     let (vault_id, client) = owner_client(&state).await?;
     client.wipe_vault(&vault_id).await.map_err(friendly)?;
     crate::remote_wipe::wipe_vault_access(&app, &vault_id, "vault_wiped").await;
