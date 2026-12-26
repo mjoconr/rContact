@@ -297,7 +297,16 @@ export function createMockBackend(): Backend {
     const info = clone(cur().info);
     info.linked_vaults = [...linkedIds].map((id) => {
       const lv = [...vaults.values()].find((x) => x.info.vault_id === id)!;
-      return { vault_id: id, name: lv.info.name, unlocked: true, sync_role: lv.info.sync_role ?? "owner" };
+      return {
+        vault_id: id,
+        name: lv.info.name,
+        unlocked: true,
+        sync_role: lv.info.sync_role ?? "owner",
+        has_sync: !!lv.sync,
+        server_url: lv.sync?.url ?? "",
+        has_token: !!lv.sync?.token,
+        contact_count: lv.info.contact_count,
+      };
     });
     info.link_notices = [];
     info.contact_count =

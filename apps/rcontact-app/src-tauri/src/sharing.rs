@@ -75,9 +75,7 @@ fn mark_member(app: &AppHandle, path: &Path, member: bool) {
     let _ = update_registry(app, |r, _| vaults::set_member(r, &key, member));
 }
 
-async fn owner_client(state: &AppState) -> CmdResult<(String, SyncClient)> {
-    let g = state.vault.lock().await;
-    let v = g.as_ref().ok_or("Vault is locked")?;
+fn owner_client_for_vault(v: &Vault) -> CmdResult<(String, SyncClient)> {
     if v.sync_role().map_err(friendly)?.is_member() {
         return Err("Only the vault owner can manage sharing.".into());
     }
@@ -87,6 +85,31 @@ async fn owner_client(state: &AppState) -> CmdResult<(String, SyncClient)> {
         .ok_or("Sync is not set up for this vault yet.")?;
     let client = SyncClient::from_config(&cfg).map_err(friendly)?;
     Ok((v.vault_id().to_string(), client))
+}
+
+/// Sharing talks to the open vault, or to an unlocked linked vault when `vault_id` is set.
+async fn owner_client(
+    state: &AppState,
+    vault_id: Option<String>,
+) -> CmdResult<(String, SyncClient)> {
+    let wanted = vault_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let g = state.vault.lock().await;
+    let main = g.as_ref().ok_or("Vault is locked")?;
+    let main_id = main.vault_id().to_string();
+    if wanted.as_deref().map(|id| id == main_id).unwrap_or(true) {
+        return owner_client_for_vault(main);
+    }
+    drop(g);
+    let id = wanted.unwrap();
+    let linked = state.linked.lock().unwrap();
+    let v = linked
+        .get(&id)
+        .ok_or("That linked vault is not unlocked on this device.")?;
+    owner_client_for_vault(v)
 }
 
 #[tauri::command]
@@ -146,7 +169,7 @@ pub async fn create_shared_vault(
     check_new_password(&password)?;
     let store = load_creator(&app)?;
     if store.token.is_empty() {
-        return Err("Save a creator token in Settings → Sync first.".into());
+        return Err("Save a creator token in Settings → Shared first.".into());
     }
     if store.server_url.is_empty() {
         return Err("Save the sync server address with the creator token first.".into());
@@ -242,10 +265,17 @@ pub async fn join_shared_vault(
 }
 
 #[tauri::command]
-pub async fn list_sharing(state: State<'_, AppState>) -> CmdResult<SharingView> {
-    let (vault_id, client) = owner_client(&state).await?;
-    let tokens = client.list_tokens(&vault_id).await.map_err(friendly)?;
-    let invites = client.list_invites(&vault_id).await.map_err(friendly)?;
+pub async fn list_sharing(
+    state: State<'_, AppState>,
+    vault_id: Option<String>,
+) -> CmdResult<SharingView> {
+    sharing_view(&state, vault_id).await
+}
+
+async fn sharing_view(state: &AppState, vault_id: Option<String>) -> CmdResult<SharingView> {
+    let (id, client) = owner_client(state, vault_id).await?;
+    let tokens = client.list_tokens(&id).await.map_err(friendly)?;
+    let invites = client.list_invites(&id).await.map_err(friendly)?;
     Ok(SharingView {
         tokens: tokens.tokens,
         invites: invites.invites,
@@ -256,11 +286,12 @@ pub async fn list_sharing(state: State<'_, AppState>) -> CmdResult<SharingView> 
 pub async fn mint_member_invite(
     state: State<'_, AppState>,
     label: Option<String>,
+    vault_id: Option<String>,
 ) -> CmdResult<MintedInviteView> {
-    let (vault_id, client) = owner_client(&state).await?;
+    let (id, client) = owner_client(&state, vault_id).await?;
     let created = client
         .create_invite(
-            &vault_id,
+            &id,
             &CreateInviteRequest {
                 label: label.filter(|s| !s.trim().is_empty()),
                 expires_in_secs: None,
@@ -280,35 +311,41 @@ pub async fn mint_member_invite(
 pub async fn revoke_member_invite(
     state: State<'_, AppState>,
     invite_id: String,
+    vault_id: Option<String>,
 ) -> CmdResult<SharingView> {
-    let (vault_id, client) = owner_client(&state).await?;
+    let (id, client) = owner_client(&state, vault_id.clone()).await?;
     client
-        .revoke_invite(&vault_id, invite_id.trim())
+        .revoke_invite(&id, invite_id.trim())
         .await
         .map_err(friendly)?;
-    list_sharing(state).await
+    sharing_view(&state, vault_id).await
 }
 
 #[tauri::command]
 pub async fn revoke_member_token(
     state: State<'_, AppState>,
     token_id: String,
+    vault_id: Option<String>,
 ) -> CmdResult<SharingView> {
-    let (vault_id, client) = owner_client(&state).await?;
+    let (id, client) = owner_client(&state, vault_id.clone()).await?;
     client
-        .revoke_token(&vault_id, token_id.trim())
+        .revoke_token(&id, token_id.trim())
         .await
         .map_err(friendly)?;
-    list_sharing(state).await
+    sharing_view(&state, vault_id).await
 }
 
 /// Owner wipe: delete the vault on the server for every client, then remove
 /// the local copy on this device.
 #[tauri::command]
-pub async fn wipe_shared_vault(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
-    let (vault_id, client) = owner_client(&state).await?;
-    client.wipe_vault(&vault_id).await.map_err(friendly)?;
-    crate::remote_wipe::wipe_vault_access(&app, &vault_id, "vault_wiped").await;
+pub async fn wipe_shared_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vault_id: Option<String>,
+) -> CmdResult<()> {
+    let (id, client) = owner_client(&state, vault_id).await?;
+    client.wipe_vault(&id).await.map_err(friendly)?;
+    crate::remote_wipe::wipe_vault_access(&app, &id, "vault_wiped").await;
     Ok(())
 }
 

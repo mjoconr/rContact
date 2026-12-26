@@ -101,8 +101,10 @@ export function VaultManager(p: {
   onRenamedOpen?: (v: VaultInfo) => void;
   onNew?: () => void;
   onOpenExisting?: () => void;
-  /** The unlocked vault, when linking is available (Settings → Vaults and Manage Vaults). */
+  /** The unlocked vault, when linking is available (Manage Vaults; Settings → Shared has the card layout). */
   openVault?: VaultInfo | null;
+  /** Settings → Vaults leaves linking to Settings → Shared. Manage Vaults keeps the form. */
+  showLinking?: boolean;
   /** After link / unlink / re-unlock, so the contact list can refresh. */
   onLinked?: (v: VaultInfo) => void;
   /**
@@ -286,7 +288,7 @@ export function VaultManager(p: {
           </ul>
         </>
       )}
-      {p.openVault && (
+      {p.openVault && p.showLinking !== false && (
         <div className="linked-vaults">
           <h4>Linked shared vaults</h4>
           <p className="hint">

@@ -198,7 +198,7 @@ table.stats td:last-child { text-align: right; font-weight: 600; padding-left: 2
 /* ---------- modal & toast ---------- */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(30, 28, 20, .45); display: grid; place-items: center; padding: 12px; z-index: 50; }
 .modal { width: min(480px, 100%); max-height: 92vh; overflow: auto; background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
-.modal.wide { width: min(640px, 100%); }
+.modal.wide { width: min(720px, 100%); }
 .modal-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #eee; position: sticky; top: 0; background: #fff; }
 .modal-head h2 { margin: 0; font-size: 1.15em; }
 .modal-body { padding: 14px 16px 18px; }
@@ -834,19 +834,58 @@ button.danger-outline:hover:not(:disabled) { background: #fdecea; border-color: 
 .settings-pane { display: flex; flex-direction: column; gap: 2px; }
 .settings-pane > h3:first-child { margin-top: 0; }
 @media (max-width: 767px) {
-  /* Phones / narrow iPads: wrap onto two rows instead of clipping or scrolling sideways */
+  /* Phones / narrow iPads: wrap onto extra rows instead of clipping */
   .seg.settings-tabs { flex-wrap: wrap; row-gap: 0; }
   .seg.settings-tabs button {
-    flex: 1 1 30%;
+    flex: 1 1 22%;
     min-height: 44px;
-    font-size: 14px;
+    font-size: 13px;
     padding: 6px 4px;
     border-right-width: 1px;
+    border-radius: 0;
   }
-  .seg.settings-tabs button:nth-child(-n + 3) { border-bottom-width: 0; }
-  .seg.settings-tabs button:nth-child(3) { border-radius: 0 var(--radius) 0 0; }
-  .seg.settings-tabs button:nth-child(4) { border-radius: 0 0 0 var(--radius); border-left-width: 1px; }
+  .seg.settings-tabs button:first-child { border-radius: var(--radius) 0 0 0; }
+  .seg.settings-tabs button:nth-child(4) { border-radius: 0 var(--radius) 0 0; }
+  .seg.settings-tabs button:nth-child(5) { border-left-width: 1px; }
+  .seg.settings-tabs button:nth-child(n + 5) { border-top-width: 0; }
+  .seg.settings-tabs button:nth-child(5) { border-radius: 0 0 0 var(--radius); }
   .seg.settings-tabs button:last-child { border-radius: 0 0 var(--radius) 0; }
+}
+
+/* ---------- Settings → Shared: linked vault cards ---------- */
+.shared-vaults { display: flex; flex-direction: column; gap: 10px; }
+.shared-vault-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #fbfaf6;
+}
+.shared-vault-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.shared-vault-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.shared-vault-token { color: var(--muted); font-size: 0.85em; text-align: right; margin-left: auto; }
+.shared-vault-id, .shared-vault-count { color: var(--muted); font-size: 0.85em; margin-top: 4px; word-break: break-all; }
+.shared-vault-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.role-badge, .status-badge {
+  font-size: 0.72em;
+  border-radius: 8px;
+  padding: 1px 7px;
+  font-weight: 600;
+}
+.role-badge.owner { background: #dcefe0; color: #1a7f37; }
+.role-badge.member { background: var(--info-bg); color: #174ea6; }
+.status-badge.unlocked { background: #dcefe0; color: #1a7f37; }
+.status-badge.needs_reunlock { background: var(--warn-bg); color: #8a5a00; }
+.status-badge.missing { background: #fdecea; color: var(--danger); }
+.shared-create-join { margin-top: 8px; }
+@media (max-width: 767px) {
+  .shared-vault-token { text-align: left; margin-left: 0; width: 100%; }
+  .shared-vault-actions button { min-height: 44px; }
 }
 
 /* ---------- top-bar Settings gear button ---------- */

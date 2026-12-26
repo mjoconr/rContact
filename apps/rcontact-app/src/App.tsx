@@ -952,7 +952,23 @@ function MainWindow(props: {
           onImport={() => setDialog("import")}
           onEmergencySheet={() => setDialog("sheet")}
           notify={notify}
-          vaultsPane={vaultManager}
+          vaultsPane={
+            <VaultManager
+              known={knownVaults}
+              reload={reloadVaults}
+              openPath={vault.path}
+              openVaultId={vault.vault_id}
+              onSwitch={(p) => {
+                setDialog(null);
+                switchVault(p);
+              }}
+              onRenamedOpen={(v) => props.setVault(v)}
+              onNew={startNewVault}
+              onOpenExisting={openExistingAction}
+              openVault={vault}
+              showLinking={false}
+            />
+          }
           onVaultDeleted={() => {
             setDialog(null);
             props.onVaultDeleted();
