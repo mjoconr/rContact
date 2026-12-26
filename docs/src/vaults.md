@@ -84,8 +84,9 @@ While locked, nothing in the vault can be read.
 
 On Windows, macOS and Linux, the window close button hides rContact and leaves it running. The vault stays subject to the same auto-lock rules while the window is hidden.
 
-- **Show the window again:** left-click the tray icon (Windows) or menu-bar icon (macOS), or choose **Show** from that icon's menu. On macOS you can also click the Dock icon. On some Linux desktops the tray does not report left clicks; use **Show** in the menu.
-- **Quit for real:** **File → Exit** (Windows) or **File → Quit** (Linux), **Quit rContact** / **Cmd+Q** on macOS, or **Quit** in the tray / menu-bar menu.
+- **Windows and Linux:** a tray icon stays visible. Left-click it to show the window, or use **Show** / **Quit** in its menu. On some Linux desktops the tray does not report left clicks; use **Show** in the menu. Starting rContact again also brings the hidden window back.
+- **macOS:** there is no menu-bar icon. Click the Dock icon to show the window again. Starting rContact again also brings the hidden window back.
+- **Quit for real:** **File → Exit** (**Ctrl+Q**) on Windows and Linux, or tray **Quit**. On macOS use **Quit rContact**, **Cmd+Q**, or **Quit** on the Dock icon.
 
 ## Quick Unlock and the app PIN (optional)
 
