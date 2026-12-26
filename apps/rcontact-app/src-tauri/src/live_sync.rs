@@ -186,7 +186,12 @@ async fn quiet_sync(app: &AppHandle, server_seq: i64) {
     // also sync the others so the combined list stays current.
     let report = match crate::linked_session::sync_main_and_linked(&state, false).await {
         Ok(r) => r,
-        Err(_) => return,
+        Err(e) => {
+            if crate::remote_wipe::error_is_access_lost(&e) {
+                crate::remote_wipe::wipe_after_sync_error(app, &e).await;
+            }
+            return;
+        }
     };
     let _ = server_seq;
     if let Some(update) = RemoteUpdate::from_report(&report) {
@@ -234,11 +239,27 @@ async fn watch(app: AppHandle, wake: Arc<Notify>, vault_id: String, cfg: SyncCon
                 attempt = 0;
                 continue;
             }
+            Err(EventsError::TokenRevoked) => {
+                crate::remote_wipe::wipe_vault_access(&app, &vault_id, "token_revoked").await;
+                return;
+            }
+            Err(EventsError::VaultWiped) => {
+                crate::remote_wipe::wipe_vault_access(&app, &vault_id, "vault_wiped").await;
+                return;
+            }
             Err(EventsError::Other(_)) => {}
             Ok(mut stream) => {
                 // Any `Ok(None)` (server closed) or `Err` (idle / network) ends
                 // the loop and falls through to the backoff + reconnect below.
                 while let Ok(Some(ev)) = stream.next_event().await {
+                    if ev.is_access_lost() {
+                        let reason = match &ev {
+                            SyncEvent::TokenRevoked { .. } => "token_revoked",
+                            _ => "vault_wiped",
+                        };
+                        crate::remote_wipe::wipe_vault_access(&app, &vault_id, reason).await;
+                        return;
+                    }
                     if matches!(ev, SyncEvent::Ready { .. }) {
                         attempt = 0;
                     }

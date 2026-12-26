@@ -19,7 +19,9 @@ import { useIsMobileApp } from "../hooks";
 import { Modal } from "./Modal";
 import { DeleteVaultDialog } from "./DeleteVaultDialog";
 import { ConnectVaultDialog, PairDeviceDialog, ScanOverlay } from "./Pairing";
+import { CreatorAndJoinPanel, SharingMembersPanel } from "./Sharing";
 import type { Updater } from "./UpdateDialog";
+import { isMemberVault } from "../types";
 
 function PasswordPair(props: { pw: string; pw2: string; setPw: (v: string) => void; setPw2: (v: string) => void }) {
   return (
@@ -359,6 +361,10 @@ export function SettingsDialog(props: {
   notify: (msg: string) => void;
   /** The open vault was deleted from this device: go back to the lock screen. */
   onVaultDeleted: (name: string) => void;
+  /** A new shared vault was created or joined and should become the open vault. */
+  onVaultOpened?: (v: VaultInfo) => void;
+  /** Vault info changed (for example after joining and linking a shared vault). */
+  onVaultUpdated?: (v: VaultInfo) => void;
   /** The Vaults tab: the Manage Vaults list (switch / rename / remove, new / open existing). */
   vaultsPane?: ReactNode;
   /** Tab shown first (e.g. "sync" when opened from the top-bar sync icon). Defaults to General. */
@@ -489,6 +495,17 @@ export function SettingsDialog(props: {
       const safe = props.vault.name.replace(/[^A-Za-z0-9_-]+/g, "_") || "vault";
       const dest = await backend.exportBackup(`${safe}-backup-${stamp}.vault`);
       if (dest) props.notify(`Encrypted backup saved to ${dest}`);
+    } catch (e) {
+      props.notify(errorText(e));
+    }
+  };
+  const exportContacts = async (format: "json" | "csv" | "vcard") => {
+    try {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const safe = props.vault.name.replace(/[^A-Za-z0-9_-]+/g, "_") || "vault";
+      const ext = format === "vcard" ? "vcf" : format;
+      const dest = await backend.exportContacts(format, `${safe}-export-${stamp}.${ext}`);
+      if (dest) props.notify(`Contacts exported to ${dest}`);
     } catch (e) {
       props.notify(errorText(e));
     }
@@ -732,6 +749,30 @@ export function SettingsDialog(props: {
           )}
           {msgFrom === "sync" && msg && <p className="ok">{msg}</p>}
           {msgFrom === "sync" && err && <p className="error">{err}</p>}
+          <CreatorAndJoinPanel
+            vault={props.vault}
+            notify={props.notify}
+            onCreated={(v) => {
+              props.onVaultOpened?.(v);
+              props.onClose();
+            }}
+            onJoined={(v) => {
+              props.onVaultUpdated?.(v);
+              props.notify("Shared vault joined.");
+            }}
+          />
+          <SharingMembersPanel
+            vault={props.vault}
+            notify={props.notify}
+            onWiped={() => {
+              props.onVaultDeleted(props.vault.name);
+            }}
+          />
+          {isMemberVault(props.vault.sync_role) && (
+            <p className="hint">
+              This is a shared member vault. Bulk export, backup, and moving contacts out are turned off.
+            </p>
+          )}
         </div>
       )}
 
@@ -848,14 +889,39 @@ export function SettingsDialog(props: {
             The backup is a copy of the encrypted vault file — it opens with the same master password. Keep it on a USB stick
             or another computer. The emergency sheet holds everything except the password, which you write by hand.
           </p>
-          <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
-            {!mobileApp && (
+          <div className="modal-actions wrap" style={{ justifyContent: "flex-start" }}>
+            {!mobileApp && !isMemberVault(props.vault.sync_role) && (
               <button onClick={exportBackup} disabled={backend.isMock}>
                 💾 Export Encrypted Backup
               </button>
             )}
+            {!isMemberVault(props.vault.sync_role) && (
+              <>
+                <button
+                  onClick={() => void exportContacts("json")}
+                  disabled={backend.isMock}
+                >
+                  Export JSON
+                </button>
+                <button
+                  onClick={() => void exportContacts("csv")}
+                  disabled={backend.isMock}
+                >
+                  Export CSV
+                </button>
+                <button
+                  onClick={() => void exportContacts("vcard")}
+                  disabled={backend.isMock}
+                >
+                  Export vCard
+                </button>
+              </>
+            )}
             <button onClick={props.onEmergencySheet}>🖨 Print Emergency Sheet</button>
           </div>
+          {isMemberVault(props.vault.sync_role) && (
+            <p className="hint">Backup and bulk export are turned off for a shared member vault.</p>
+          )}
           {!mobileApp && (
             <>
               <h3>Import</h3>

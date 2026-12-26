@@ -55,6 +55,9 @@ pub struct Entry {
     pub external: bool,
     /// Removed from the list (vault-folder files only; the file stays).
     pub hidden: bool,
+    /// Joined as a shared-vault member: hide the file path in the UI.
+    #[serde(default)]
+    pub member: bool,
 }
 
 /// One row of the vault list.
@@ -67,6 +70,8 @@ pub struct KnownVault {
     pub last_opened: Option<i64>,
     pub external: bool,
     pub hidden: bool,
+    /// True for member-role shared vaults: the UI must not show the file path.
+    pub hide_path: bool,
 }
 
 pub fn now_ms() -> i64 {
@@ -215,6 +220,7 @@ pub fn list(reg: &Registry, vault_dir: &Path, include_hidden: bool) -> Vec<Known
                 last_opened: e.last_opened,
                 external,
                 hidden: e.hidden,
+                hide_path: e.member,
             })
         })
         .collect();
@@ -363,6 +369,12 @@ pub fn restore(reg: &mut Registry, path: &str) {
     if let Some(e) = reg.entries.get_mut(&k) {
         e.hidden = false;
     }
+}
+
+/// Remember whether this vault is a shared-vault member (hides its file path).
+pub fn set_member(reg: &mut Registry, path: &str, member: bool) {
+    let k = entry_key(reg, path);
+    reg.entries.entry(k).or_default().member = member;
 }
 
 #[cfg(test)]

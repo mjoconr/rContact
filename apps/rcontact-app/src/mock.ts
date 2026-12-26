@@ -256,7 +256,7 @@ export function createMockBackend(): Backend {
   const vaults = new Map<string, MockVault>();
   const addVault = (name: string, password: string, contacts: Contact[]) => {
     const path = `/demo/${name.replace(/[^a-z0-9]+/gi, "_")}.vault`;
-    const info: VaultInfo = { path, vault_id: crypto.randomUUID(), name, custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"], contact_count: contacts.length, trash_count: 0, has_sync: false, sync_rejected: 0, quarantined: [] };
+    const info: VaultInfo = { path, vault_id: crypto.randomUUID(), name, custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"], contact_count: contacts.length, trash_count: 0, has_sync: false, sync_rejected: 0, quarantined: [], sync_role: "owner", hide_path: false };
     vaults.set(path, { info, password, contacts: new Map(contacts.map((c) => [c.id, c])), sync: null });
     return info;
   };
@@ -297,7 +297,7 @@ export function createMockBackend(): Backend {
     const info = clone(cur().info);
     info.linked_vaults = [...linkedIds].map((id) => {
       const lv = [...vaults.values()].find((x) => x.info.vault_id === id)!;
-      return { vault_id: id, name: lv.info.name, unlocked: true };
+      return { vault_id: id, name: lv.info.name, unlocked: true, sync_role: lv.info.sync_role ?? "owner" };
     });
     info.link_notices = [];
     info.contact_count =
@@ -589,6 +589,8 @@ export function createMockBackend(): Backend {
       const src = srcVault.contacts.get(id);
       const target = vaults.get(targetPath);
       if (!src || !target) throw "Not found";
+      if (srcVault.info.sync_role === "member")
+        throw "Contacts in a shared member vault cannot be moved or copied out to another vault.";
       if (!linkedIds.has(target.info.vault_id) && target.password !== targetPassword)
         throw "Wrong password — please try again (demo password is \"demo\")";
       const links = src.shared_links ?? [];
@@ -765,6 +767,30 @@ export function createMockBackend(): Backend {
     },
     applySyncInvite: async () => {
       throw "Invite codes need the desktop or iPhone app (this is the browser preview).";
+    },
+    onAccessLost: async () => () => {},
+    getCreatorConfig: async () => ({ server_url: "", has_token: false }),
+    setCreatorConfig: async () => {
+      throw "Creator tokens need the desktop or iPhone app.";
+    },
+    clearCreatorToken: async () => ({ server_url: "", has_token: false }),
+    createSharedVault: async () => {
+      throw "Creating a shared vault on the server needs the desktop or iPhone app.";
+    },
+    joinSharedVault: async () => {
+      throw "Joining a shared vault needs the desktop or iPhone app.";
+    },
+    listSharing: async () => ({ tokens: [], invites: [] }),
+    mintMemberInvite: async () => {
+      throw "Member invites need the desktop or iPhone app.";
+    },
+    revokeMemberInvite: async () => ({ tokens: [], invites: [] }),
+    revokeMemberToken: async () => ({ tokens: [], invites: [] }),
+    wipeSharedVault: async () => {
+      throw "Wiping a shared vault needs the desktop or iPhone app.";
+    },
+    exportContacts: async () => {
+      throw "Export needs the desktop app (this is the browser preview).";
     },
     scanSetupQr: async () => {
       throw "Scanning needs the iPhone app — paste the setup code instead.";

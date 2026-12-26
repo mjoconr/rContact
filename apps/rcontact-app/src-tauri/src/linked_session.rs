@@ -69,6 +69,9 @@ pub struct LinkedVaultView {
     pub vault_id: String,
     pub name: String,
     pub unlocked: bool,
+    /// `owner` or `member` when the linked vault is unlocked.
+    #[serde(default)]
+    pub sync_role: String,
 }
 
 pub async fn linked_views(state: &AppState) -> Vec<LinkedVaultView> {
@@ -79,14 +82,20 @@ pub async fn linked_views(state: &AppState) -> Vec<LinkedVaultView> {
     let linked = state.linked.lock().unwrap();
     main.links()
         .into_iter()
-        .map(|l| LinkedVaultView {
-            unlocked: linked.contains_key(&l.target_vault_id),
-            name: linked
-                .get(&l.target_vault_id)
-                .map(|v| v.meta().name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or(l.display_name),
-            vault_id: l.target_vault_id,
+        .map(|l| {
+            let opened = linked.get(&l.target_vault_id);
+            LinkedVaultView {
+                unlocked: opened.is_some(),
+                name: opened
+                    .map(|v| v.meta().name.clone())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or(l.display_name),
+                sync_role: opened
+                    .and_then(|v| v.sync_role().ok())
+                    .map(|r| r.as_str().to_string())
+                    .unwrap_or_else(|| "owner".into()),
+                vault_id: l.target_vault_id,
+            }
         })
         .collect()
 }
@@ -142,7 +151,14 @@ pub async fn sync_main_and_linked(state: &AppState, require_main: bool) -> CmdRe
         match v.sync_config().map_err(friendly)? {
             Some(cfg) => {
                 let client = SyncClient::from_config(&cfg).map_err(friendly)?;
-                report = sync::sync_vault(v, &client).await.map_err(friendly)?;
+                let vault_id = v.vault_id().to_string();
+                report = sync::sync_vault(v, &client).await.map_err(|e| {
+                    if e.is_access_lost() {
+                        crate::remote_wipe::access_lost_tag(&vault_id, &e)
+                    } else {
+                        friendly(e)
+                    }
+                })?;
             }
             None if require_main => {
                 // Linked vaults may still sync below.
@@ -162,7 +178,15 @@ pub async fn sync_main_and_linked(state: &AppState, require_main: bool) -> CmdRe
         };
         let synced = match v.sync_config() {
             Ok(Some(cfg)) => match SyncClient::from_config(&cfg) {
-                Ok(client) => sync::sync_vault(&mut v, &client).await.ok(),
+                Ok(client) => match sync::sync_vault(&mut v, &client).await {
+                    Ok(r) => Some(r),
+                    Err(e) if e.is_access_lost() => {
+                        let tag = crate::remote_wipe::access_lost_tag(&id, &e);
+                        state.linked.lock().unwrap().insert(id, v);
+                        return Err(tag);
+                    }
+                    Err(_) => None,
+                },
                 Err(_) => None,
             },
             _ => None,

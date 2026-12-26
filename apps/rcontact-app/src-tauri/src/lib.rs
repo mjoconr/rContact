@@ -19,6 +19,8 @@ mod linked_session;
 mod live_sync;
 mod pairing;
 mod quick_unlock;
+mod remote_wipe;
+mod sharing;
 mod updater;
 mod vaults;
 
@@ -372,6 +374,12 @@ struct VaultInfo {
     /// Linked vaults that could not be opened on this device.
     #[serde(default)]
     link_notices: Vec<rcontact_core::links::LinkNotice>,
+    /// `owner` or `member` for this vault's sync token.
+    #[serde(default)]
+    sync_role: String,
+    /// Member vaults hide the file path in the UI.
+    #[serde(default)]
+    hide_path: bool,
 }
 
 #[derive(Serialize)]
@@ -400,6 +408,11 @@ fn info(v: &Vault) -> VaultInfo {
         quarantined: v.quarantined_records().to_vec(),
         linked_vaults: Vec::new(),
         link_notices: Vec::new(),
+        sync_role: v
+            .sync_role()
+            .map(|r| r.as_str().to_string())
+            .unwrap_or_else(|_| "owner".into()),
+        hide_path: v.sync_role().map(|r| r.is_member()).unwrap_or(false),
     }
 }
 
@@ -424,8 +437,11 @@ async fn session_info(state: &AppState) -> CmdResult<VaultInfo> {
 
 async fn finish_unlock(app: &AppHandle, state: &AppState) -> CmdResult<VaultInfo> {
     linked_session::unlock_linked_for_open_vault(app, state).await?;
+    remote_wipe::check_open_vaults(app, state).await?;
     live_sync::restart(app).await;
-    session_info(state).await
+    let i = session_info(state).await?;
+    sharing::remember_role(app, &i);
+    Ok(i)
 }
 
 /// Permanently remove contacts that have sat in Recently Deleted for longer
@@ -571,7 +587,8 @@ fn update_registry<T>(
 fn remember_open(app: &AppHandle, i: &VaultInfo) {
     let key = vaults::key(Path::new(&i.path));
     if let Err(e) = update_registry(app, |r, _| {
-        vaults::record_opened(r, &key, &i.vault_id, &i.name, vaults::now_ms())
+        vaults::record_opened(r, &key, &i.vault_id, &i.name, vaults::now_ms());
+        vaults::set_member(r, &key, i.sync_role == "member");
     }) {
         eprintln!("could not remember the opened vault: {e}");
     }
@@ -2086,7 +2103,10 @@ async fn set_sync_config(
 #[tauri::command]
 async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> CmdResult<SyncReport> {
     let _running = state.live.begin_manual();
-    let report = linked_session::sync_main_and_linked(&state, true).await?;
+    let report = match linked_session::sync_main_and_linked(&state, true).await {
+        Ok(r) => r,
+        Err(e) => return Err(remote_wipe::map_sync_error(&app, e).await),
+    };
     linked_session::refresh_linked_after_sync(&app, &state).await?;
     // A good sync proves the token works: let a sleeping live-sync watcher retry now.
     state.live.wake();
@@ -2719,6 +2739,17 @@ pub fn run() {
             apply_pairing_code,
             apply_sync_invite,
             address_lookup::lookup_address,
+            sharing::get_creator_config,
+            sharing::set_creator_config,
+            sharing::clear_creator_token,
+            sharing::create_shared_vault,
+            sharing::join_shared_vault,
+            sharing::list_sharing,
+            sharing::mint_member_invite,
+            sharing::revoke_member_invite,
+            sharing::revoke_member_token,
+            sharing::wipe_shared_vault,
+            sharing::export_contacts_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running rContact");

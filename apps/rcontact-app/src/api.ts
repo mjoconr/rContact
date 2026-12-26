@@ -30,6 +30,10 @@ import type {
   VoiceAvailability,
   VoiceEvent,
   VaultInfo,
+  CreatorConfigView,
+  SharingView,
+  MintedInviteView,
+  AccessLostNotice,
 } from "./types";
 import { createMockBackend } from "./mock";
 
@@ -63,6 +67,8 @@ export interface Backend {
   onBackendLocked(cb: (reason: string) => void): Promise<() => void>;
   /** Live sync (or a background sync) changed this device's data; refresh what's on screen. */
   onRemoteUpdated(cb: (u: RemoteUpdate) => void): Promise<() => void>;
+  /** A shared vault was revoked or wiped; the local copy was deleted. */
+  onAccessLost(cb: (n: AccessLostNotice) => void): Promise<() => void>;
   vaultInfo(): Promise<VaultInfo | null>;
   /** Step 2 of "Delete Vault from This Device": check the master password. Changes nothing. */
   verifyVaultPassword(password: string): Promise<void>;
@@ -176,6 +182,24 @@ export interface Backend {
   applyPairingCode(code: string): Promise<void>;
   /** One-step setup from a `rvault-invite:v1:…` code: adopt the invite's vault id + server + token, then sync everything up. */
   applySyncInvite(inviteCode: string, password: string): Promise<InviteOutcome>;
+  getCreatorConfig(): Promise<CreatorConfigView>;
+  setCreatorConfig(serverUrl: string, token: string): Promise<CreatorConfigView>;
+  clearCreatorToken(): Promise<CreatorConfigView>;
+  createSharedVault(name: string, password: string, label?: string): Promise<VaultInfo>;
+  joinSharedVault(
+    serverUrl: string,
+    joinCode: string,
+    password: string,
+    name: string,
+    linkIntoOpen: boolean,
+  ): Promise<VaultInfo>;
+  listSharing(): Promise<SharingView>;
+  mintMemberInvite(label?: string): Promise<MintedInviteView>;
+  revokeMemberInvite(inviteId: string): Promise<SharingView>;
+  revokeMemberToken(tokenId: string): Promise<SharingView>;
+  wipeSharedVault(): Promise<void>;
+  /** Ask where to save, then write a JSON / CSV / vCard export. Returns the path or null if cancelled. */
+  exportContacts(format: "json" | "csv" | "vcard", suggestedName: string): Promise<string | null>;
   /** iPhone/Android: open the camera and resolve with the scanned QR text. */
   scanSetupQr(): Promise<string>;
   /** Close the camera view if a scan is running. */
@@ -229,6 +253,10 @@ function createTauriBackend(): Backend {
     onRemoteUpdated: async (cb) => {
       const { listen } = await import("@tauri-apps/api/event");
       return listen<RemoteUpdate>("sync-remote-updated", (e) => cb(e.payload));
+    },
+    onAccessLost: async (cb) => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<AccessLostNotice>("vault-access-lost", (e) => cb(e.payload));
     },
     vaultInfo: () => call("vault_info"),
     verifyVaultPassword: (password) => call("verify_vault_password", { password }),
@@ -313,6 +341,29 @@ function createTauriBackend(): Backend {
     joinVaultFromCode: (code, password, name) => call("join_vault_from_code", { code, password, name }),
     applyPairingCode: (code) => call("apply_pairing_code", { code }),
     applySyncInvite: (inviteCode, password) => call("apply_sync_invite", { inviteCode, password }),
+    getCreatorConfig: () => call("get_creator_config"),
+    setCreatorConfig: (serverUrl, token) => call("set_creator_config", { serverUrl, token }),
+    clearCreatorToken: () => call("clear_creator_token"),
+    createSharedVault: (name, password, label) => call("create_shared_vault", { name, password, label: label ?? null }),
+    joinSharedVault: (serverUrl, joinCode, password, name, linkIntoOpen) =>
+      call("join_shared_vault", { serverUrl, joinCode, password, name, linkIntoOpen }),
+    listSharing: () => call("list_sharing"),
+    mintMemberInvite: (label) => call("mint_member_invite", { label: label ?? null }),
+    revokeMemberInvite: (inviteId) => call("revoke_member_invite", { inviteId }),
+    revokeMemberToken: (tokenId) => call("revoke_member_token", { tokenId }),
+    wipeSharedVault: () => call("wipe_shared_vault"),
+    exportContacts: async (format, suggestedName) => {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const ext = format === "vcard" ? "vcf" : format;
+      const dest = await save({
+        title: "Export contacts",
+        defaultPath: suggestedName,
+        filters: [{ name: format.toUpperCase(), extensions: [ext] }],
+      });
+      if (!dest) return null;
+      await call("export_contacts_file", { destPath: dest, format });
+      return dest;
+    },
     scanSetupQr: async () => {
       const scanner = await import("@tauri-apps/plugin-barcode-scanner");
       let perm = await scanner.checkPermissions();
