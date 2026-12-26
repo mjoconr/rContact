@@ -13,6 +13,11 @@
 //!   (optimistic concurrency — the client then pulls, merges and retries).
 //! * `GET  /v1/vaults/{vault_id}/events` (SSE, rVaultSync v0.2.0+): `ready` /
 //!   `update` events carrying only sequence numbers, see [`crate::sse`].
+//!   rVaultSync v0.4.0+ also sends `token_revoked` / `vault_wiped`.
+//! * `GET  /v1/vaults/{vault_id}/status` — role and wipe/revoke check-in.
+//! * `POST /v1/vaults` — creator-token vault provisioning.
+//! * Owner membership: invites, tokens, revoke, `DELETE` wipe.
+//! * `POST /v1/invites/redeem` — join a shared vault with `rvault-join:v1:…`.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -22,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::crypto::{self, KeyBundle};
 use crate::model::KEYRING_RECORD_ID;
 use crate::sse::{SseParser, SyncEvent};
-use crate::vault::{ApplyReport, SyncConfig, Vault};
+use crate::vault::{ApplyReport, SyncConfig, SyncRole, Vault};
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +72,187 @@ pub struct ErrorResponse {
     pub error: String,
     #[serde(default)]
     pub latest_seq: Option<i64>,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub vault_id: Option<String>,
+    #[serde(default)]
+    pub wiped_at: Option<i64>,
+}
+
+/// `GET /v1/vaults/{vault_id}/status`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultStatusResponse {
+    pub vault_id: String,
+    pub status: String,
+    pub role: String,
+    pub token_id: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// `POST /v1/vaults` with a creator token.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateVaultRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct CreateVaultResponse {
+    pub vault_id: String,
+    pub token: String,
+    pub token_id: String,
+    pub role: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl std::fmt::Debug for CreateVaultResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateVaultResponse")
+            .field("vault_id", &self.vault_id)
+            .field("token", &"<redacted>")
+            .field("token_id", &self.token_id)
+            .field("role", &self.role)
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateInviteRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_secs: Option<i64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct CreateInviteResponse {
+    pub invite_id: String,
+    pub vault_id: String,
+    pub code: String,
+    pub expires_at: i64,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl std::fmt::Debug for CreateInviteResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateInviteResponse")
+            .field("invite_id", &self.invite_id)
+            .field("vault_id", &self.vault_id)
+            .field("code", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RedeemInviteRequest {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl std::fmt::Debug for RedeemInviteRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RedeemInviteRequest")
+            .field("code", &"<redacted>")
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RedeemInviteResponse {
+    pub vault_id: String,
+    pub token: String,
+    pub token_id: String,
+    pub role: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl std::fmt::Debug for RedeemInviteResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RedeemInviteResponse")
+            .field("vault_id", &self.vault_id)
+            .field("token", &"<redacted>")
+            .field("token_id", &self.token_id)
+            .field("role", &self.role)
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenMeta {
+    pub id: String,
+    pub label: String,
+    pub role: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListTokensResponse {
+    pub tokens: Vec<TokenMeta>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InviteMeta {
+    pub id: String,
+    pub label: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub redeemed_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListInvitesResponse {
+    pub invites: Vec<InviteMeta>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WipeVaultResponse {
+    pub vault_id: String,
+    pub status: String,
+    pub wiped_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MintMemberRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MintMemberResponse {
+    pub vault_id: String,
+    pub token: String,
+    pub token_id: String,
+    pub role: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl std::fmt::Debug for MintMemberResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MintMemberResponse")
+            .field("vault_id", &self.vault_id)
+            .field("token", &"<redacted>")
+            .field("token_id", &self.token_id)
+            .field("role", &self.role)
+            .field("label", &self.label)
+            .finish()
+    }
 }
 
 /// Result of one [`sync_vault`] run.
@@ -91,10 +277,20 @@ pub struct SyncReport {
 pub enum EventsError {
     /// 404 / 405: an older server without `/events` (e.g. rVaultSync v0.1.0).
     Unsupported,
-    /// 401 / 403: the token was rejected.
+    /// 401: the token was rejected (mistyped, unknown, or for another vault).
     Unauthorized,
+    /// 403 `token_revoked`: this token was revoked. Wipe the local shared vault.
+    TokenRevoked,
+    /// 410 `vault_wiped`: the owner wiped the vault. Wipe the local copy.
+    VaultWiped,
     /// Network or other server problem; worth retrying with backoff.
     Other(Error),
+}
+
+impl EventsError {
+    pub fn is_access_lost(&self) -> bool {
+        matches!(self, EventsError::TokenRevoked | EventsError::VaultWiped)
+    }
 }
 
 /// An open SSE connection to the server's live-sync endpoint.
@@ -236,7 +432,18 @@ impl SyncClient {
         let status = resp.status();
         match status.as_u16() {
             404 | 405 => Err(EventsError::Unsupported),
-            401 | 403 => Err(EventsError::Unauthorized),
+            401 => Err(EventsError::Unauthorized),
+            403 | 410 => {
+                let err = access_error_from_response(resp).await;
+                match err {
+                    Error::TokenRevoked => Err(EventsError::TokenRevoked),
+                    Error::VaultWiped { .. } => Err(EventsError::VaultWiped),
+                    // 403 without `token_revoked` is treated as unauthorized
+                    // (older servers / member calling an owner route).
+                    _ if status.as_u16() == 403 => Err(EventsError::Unauthorized),
+                    other => Err(EventsError::Other(other)),
+                }
+            }
             _ if status.is_success() => Ok(EventStream {
                 resp,
                 parser: SseParser::new(),
@@ -246,6 +453,156 @@ impl SyncClient {
                 "events: server error {status}"
             )))),
         }
+    }
+
+    /// Cheap role / revoke / wipe check-in. Older servers without `/status`
+    /// answer 404; callers treat that as "keep the stored role".
+    pub async fn status(&self, vault_id: &str) -> Result<VaultStatusResponse> {
+        check_vault_id(vault_id)?;
+        let resp = self
+            .http
+            .get(format!("{}/v1/vaults/{}/status", self.base_url, vault_id))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        if resp.status().as_u16() == 404 {
+            return Err(Error::Sync("status endpoint not available".into()));
+        }
+        check(resp).await?.json().await.map_err(Into::into)
+    }
+
+    /// `POST /v1/vaults` with this client's bearer token treated as a creator token.
+    pub async fn create_vault(&self, req: &CreateVaultRequest) -> Result<CreateVaultResponse> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/vaults", self.base_url))
+            .bearer_auth(&self.token)
+            .json(req)
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.as_u16() != 201 && !status.is_success() {
+            return Err(error_from_response(resp).await);
+        }
+        check(resp).await?.json().await.map_err(Into::into)
+    }
+
+    pub async fn create_invite(
+        &self,
+        vault_id: &str,
+        req: &CreateInviteRequest,
+    ) -> Result<CreateInviteResponse> {
+        check_vault_id(vault_id)?;
+        let resp = self
+            .http
+            .post(format!("{}/v1/vaults/{}/invites", self.base_url, vault_id))
+            .bearer_auth(&self.token)
+            .json(req)
+            .send()
+            .await?;
+        check(resp).await?.json().await.map_err(Into::into)
+    }
+
+    pub async fn list_invites(&self, vault_id: &str) -> Result<ListInvitesResponse> {
+        check_vault_id(vault_id)?;
+        let resp = self
+            .http
+            .get(format!("{}/v1/vaults/{}/invites", self.base_url, vault_id))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        check(resp).await?.json().await.map_err(Into::into)
+    }
+
+    pub async fn revoke_invite(&self, vault_id: &str, invite_id: &str) -> Result<()> {
+        check_vault_id(vault_id)?;
+        check_vault_id(invite_id)?;
+        let resp = self
+            .http
+            .post(format!(
+                "{}/v1/vaults/{}/invites/{}/revoke",
+                self.base_url, vault_id, invite_id
+            ))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        check(resp).await?;
+        Ok(())
+    }
+
+    pub async fn mint_member_token(
+        &self,
+        vault_id: &str,
+        req: &MintMemberRequest,
+    ) -> Result<MintMemberResponse> {
+        check_vault_id(vault_id)?;
+        let resp = self
+            .http
+            .post(format!("{}/v1/vaults/{}/tokens", self.base_url, vault_id))
+            .bearer_auth(&self.token)
+            .json(req)
+            .send()
+            .await?;
+        check(resp).await?.json().await.map_err(Into::into)
+    }
+
+    pub async fn list_tokens(&self, vault_id: &str) -> Result<ListTokensResponse> {
+        check_vault_id(vault_id)?;
+        let resp = self
+            .http
+            .get(format!("{}/v1/vaults/{}/tokens", self.base_url, vault_id))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        check(resp).await?.json().await.map_err(Into::into)
+    }
+
+    pub async fn revoke_token(&self, vault_id: &str, token_id: &str) -> Result<()> {
+        check_vault_id(vault_id)?;
+        check_vault_id(token_id)?;
+        let resp = self
+            .http
+            .post(format!(
+                "{}/v1/vaults/{}/tokens/{}/revoke",
+                self.base_url, vault_id, token_id
+            ))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        check(resp).await?;
+        Ok(())
+    }
+
+    /// Owner wipe: purge the vault on the server for every client.
+    pub async fn wipe_vault(&self, vault_id: &str) -> Result<WipeVaultResponse> {
+        check_vault_id(vault_id)?;
+        let resp = self
+            .http
+            .delete(format!("{}/v1/vaults/{}", self.base_url, vault_id))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        check(resp).await?.json().await.map_err(Into::into)
+    }
+
+    /// Redeem a `rvault-join:v1:…` member invite. No bearer token is sent.
+    pub async fn redeem_invite(
+        base_url: &str,
+        code: &str,
+        label: Option<&str>,
+    ) -> Result<RedeemInviteResponse> {
+        let client = Self::new(base_url, "redeem")?;
+        let body = RedeemInviteRequest {
+            code: code.to_string(),
+            label: label.map(str::to_string),
+        };
+        let resp = client
+            .http
+            .post(format!("{}/v1/invites/redeem", client.base_url))
+            .json(&body)
+            .send()
+            .await?;
+        check(resp).await?.json().await.map_err(Into::into)
     }
 
     /// Download the password-wrapped key bundle for `vault_id` (to join on a new device).
@@ -367,25 +724,51 @@ fn check_vault_id(id: &str) -> Result<()> {
 }
 
 async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
-    let status = resp.status();
-    if status.is_success() {
+    if resp.status().is_success() {
         return Ok(resp);
     }
-    let msg = resp
-        .json::<ErrorResponse>()
-        .await
-        .map(|e| e.error)
-        .unwrap_or_default();
-    Err(match status.as_u16() {
+    Err(error_from_response(resp).await)
+}
+
+async fn error_from_response(resp: reqwest::Response) -> Error {
+    let status = resp.status();
+    let body = resp.json::<ErrorResponse>().await.ok();
+    classify_http_error(status.as_u16(), body.as_ref())
+}
+
+async fn access_error_from_response(resp: reqwest::Response) -> Error {
+    error_from_response(resp).await
+}
+
+/// Map an HTTP status + body to a client error.
+///
+/// Only **403** with `error == "token_revoked"` and **410** with
+/// `error == "vault_wiped"` are access-loss signals. A generic 401, a 403
+/// without that body, or a network failure must never wipe a local vault.
+pub fn classify_http_error(status: u16, body: Option<&ErrorResponse>) -> Error {
+    let code = body.map(|b| b.error.as_str()).unwrap_or("");
+    if status == 403 && code == "token_revoked" {
+        return Error::TokenRevoked;
+    }
+    if status == 410 && code == "vault_wiped" {
+        return Error::VaultWiped {
+            vault_id: body.and_then(|b| b.vault_id.clone()),
+            wiped_at: body.and_then(|b| b.wiped_at),
+        };
+    }
+    let msg = body.map(|b| b.error.clone()).unwrap_or_default();
+    match status {
         401 | 403 => Error::Sync(format!("server rejected the sync token ({status})")),
         _ => Error::Sync(format!("server error {status}: {msg}")),
-    })
+    }
 }
 
 // ------------------------------------------------------------------ invite codes
 
 /// Prefix of a one-step invite code (`rvault-invite:v1:<base64url JSON>`).
 pub const INVITE_PREFIX: &str = "rvault-invite:v1:";
+/// Prefix of a vault-owner member join code (`rvault-join:v1:<hex>`).
+pub const JOIN_PREFIX: &str = "rvault-join:v1:";
 const MAX_INVITE_CHARS: usize = 4096;
 const MAX_LABEL_CHARS: usize = 100;
 
@@ -495,6 +878,137 @@ pub fn parse_sync_invite(raw: &str) -> Result<SyncInvite> {
     })
 }
 
+/// Normalise a member join code. Surrounding whitespace is ignored. A bare
+/// 64-char hex secret is accepted and prefixed, matching the server.
+pub fn normalize_join_code(raw: &str) -> Result<String> {
+    let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.is_empty() {
+        return Err(Error::Invalid("no join code entered".into()));
+    }
+    if compact.len() > MAX_INVITE_CHARS {
+        return Err(Error::Invalid("that join code is too long".into()));
+    }
+    if let Some(rest) = compact.strip_prefix(JOIN_PREFIX) {
+        if rest.is_empty() {
+            return Err(Error::Invalid("that join code is incomplete".into()));
+        }
+        return Ok(format!("{JOIN_PREFIX}{rest}"));
+    }
+    if compact.len() == 64 && compact.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(format!("{JOIN_PREFIX}{compact}"));
+    }
+    Err(Error::Invalid(
+        "that isn't a member join code (it should start with rvault-join:v1:)".into(),
+    ))
+}
+
+/// Create a local vault, provision it on the server with a creator token, and
+/// sync. The returned vault has role [`SyncRole::Owner`].
+pub async fn provision_shared_vault(
+    path: impl AsRef<Path>,
+    name: &str,
+    password: &str,
+    server_url: &str,
+    creator_token: &str,
+    label: Option<&str>,
+) -> Result<(Vault, CreateVaultResponse, SyncReport)> {
+    let path = path.as_ref();
+    provision_shared_vault_with_kdf(
+        path,
+        name,
+        password,
+        server_url,
+        creator_token,
+        label,
+        crate::crypto::KdfParams::recommended(),
+    )
+    .await
+}
+
+/// Same as [`provision_shared_vault`], with explicit Argon2id parameters (tests).
+pub async fn provision_shared_vault_with_kdf(
+    path: impl AsRef<Path>,
+    name: &str,
+    password: &str,
+    server_url: &str,
+    creator_token: &str,
+    label: Option<&str>,
+    kdf: crate::crypto::KdfParams,
+) -> Result<(Vault, CreateVaultResponse, SyncReport)> {
+    let path = path.as_ref();
+    let creator = SyncClient::new(server_url, creator_token)?;
+    let mut vault = Vault::create_with_kdf(path, name, password, kdf)?;
+    let created = match creator
+        .create_vault(&CreateVaultRequest {
+            vault_id: Some(vault.vault_id().to_string()),
+            label: label.map(str::to_string).filter(|s| !s.is_empty()),
+        })
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            drop(vault);
+            let _ = Vault::delete_closed_vault_file(path);
+            return Err(e);
+        }
+    };
+    if created.vault_id != vault.vault_id() {
+        // Server minted a different id: adopt it the same way an admin invite does.
+        let invite = SyncInvite {
+            server_url: server_url.trim().trim_end_matches('/').to_string(),
+            vault_id: created.vault_id.clone(),
+            token: created.token.clone(),
+            label: None,
+        };
+        if let Err(e) = vault.adopt_sync_invite(&invite, password) {
+            drop(vault);
+            let _ = Vault::delete_closed_vault_file(path);
+            return Err(e);
+        }
+    } else {
+        let cfg = SyncConfig {
+            server_url: server_url.trim().trim_end_matches('/').to_string(),
+            token: sanitize_sync_token(&created.token)?,
+        };
+        vault.set_sync_config(&cfg)?;
+    }
+    vault.set_sync_role(SyncRole::parse(&created.role))?;
+    let client = SyncClient::from_config(&vault.sync_config()?.unwrap())?;
+    match sync_vault(&mut vault, &client).await {
+        Ok(report) => Ok((vault, created, report)),
+        Err(e) => {
+            drop(vault);
+            let _ = Vault::delete_closed_vault_file(path);
+            Err(e)
+        }
+    }
+}
+
+/// Redeem a member join code, download the shared vault, and store it at
+/// `path` with role [`SyncRole::Member`].
+pub async fn join_shared_vault(
+    path: impl AsRef<Path>,
+    server_url: &str,
+    join_code: &str,
+    password: &str,
+    label: Option<&str>,
+) -> Result<(Vault, RedeemInviteResponse, SyncReport)> {
+    let path = path.as_ref();
+    let code = normalize_join_code(join_code)?;
+    let redeemed = SyncClient::redeem_invite(server_url, &code, label).await?;
+    let cfg = SyncConfig {
+        server_url: server_url.trim().trim_end_matches('/').to_string(),
+        token: sanitize_sync_token(&redeemed.token)?,
+    };
+    match join_vault(path, &redeemed.vault_id, password, &cfg).await {
+        Ok((mut vault, report)) => {
+            vault.set_sync_role(SyncRole::Member)?;
+            Ok((vault, redeemed, report))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Pull → merge → push, retrying on optimistic-concurrency conflicts.
 ///
 /// Envelopes that fail authentication / decryption are counted in
@@ -503,9 +1017,28 @@ pub fn parse_sync_invite(raw: &str) -> Result<SyncInvite> {
 /// sync pulls it again (and reports it again) until the server holds a valid
 /// version of that record. Valid envelopes around it are still applied.
 pub async fn sync_vault(vault: &mut Vault, client: &SyncClient) -> Result<SyncReport> {
+    refresh_role(vault, client).await?;
     let report = sync_vault_inner(vault, client).await?;
     vault.set_last_sync_rejected(report.rejected)?;
     Ok(report)
+}
+
+/// Call `GET /status` and persist the returned role. Older servers without
+/// `/status` (404) leave the stored role unchanged. Access-loss errors
+/// (`token_revoked` / `vault_wiped`) are returned to the caller so the app
+/// can wipe the local vault. Generic 401 / network errors are returned as
+/// ordinary sync errors and must **not** wipe anything.
+pub async fn refresh_role(vault: &mut Vault, client: &SyncClient) -> Result<Option<SyncRole>> {
+    match client.status(vault.vault_id()).await {
+        Ok(st) => {
+            let role = SyncRole::parse(&st.role);
+            vault.set_sync_role(role)?;
+            Ok(Some(role))
+        }
+        Err(e) if e.is_access_lost() => Err(e),
+        Err(Error::Sync(msg)) if msg.contains("status endpoint not available") => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 async fn sync_vault_inner(vault: &mut Vault, client: &SyncClient) -> Result<SyncReport> {
@@ -605,7 +1138,15 @@ pub async fn join_vault(
     let bundle = client.fetch_key_bundle(vault_id).await?;
     let mut vault = Vault::create_from_bundle(path, bundle, password)?;
     let result = match vault.set_sync_config(cfg) {
-        Ok(()) => sync_vault(&mut vault, &client).await,
+        Ok(()) => {
+            // Refresh role when the server supports /status. Access-loss
+            // (revoked / wiped) must fail the join; older servers keep going.
+            match refresh_role(&mut vault, &client).await {
+                Ok(_) => sync_vault(&mut vault, &client).await,
+                Err(e) if e.is_access_lost() => Err(e),
+                Err(_) => sync_vault(&mut vault, &client).await,
+            }
+        }
         Err(e) => Err(e),
     };
     let failure = match result {
@@ -848,6 +1389,52 @@ mod tests {
         ] {
             assert!(!valid_vault_id(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn classify_only_explicit_revoke_and_wipe() {
+        let revoked = ErrorResponse {
+            error: "token_revoked".into(),
+            latest_seq: None,
+            message: Some("this vault sync token has been revoked".into()),
+            vault_id: None,
+            wiped_at: None,
+        };
+        assert!(classify_http_error(403, Some(&revoked)).is_access_lost());
+        let wiped = ErrorResponse {
+            error: "vault_wiped".into(),
+            latest_seq: None,
+            message: None,
+            vault_id: Some("v".into()),
+            wiped_at: Some(1),
+        };
+        assert!(classify_http_error(410, Some(&wiped)).is_access_lost());
+        let unauth = ErrorResponse {
+            error: "unauthorized".into(),
+            latest_seq: None,
+            message: None,
+            vault_id: None,
+            wiped_at: None,
+        };
+        assert!(!classify_http_error(401, Some(&unauth)).is_access_lost());
+        assert!(!classify_http_error(403, Some(&unauth)).is_access_lost());
+        assert!(!classify_http_error(403, None).is_access_lost());
+        assert!(!classify_http_error(500, None).is_access_lost());
+    }
+
+    #[test]
+    fn join_code_normalises_prefix_and_bare_hex() {
+        let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            normalize_join_code(&format!("  {JOIN_PREFIX}{hex}\n")).unwrap(),
+            format!("{JOIN_PREFIX}{hex}")
+        );
+        assert_eq!(
+            normalize_join_code(hex).unwrap(),
+            format!("{JOIN_PREFIX}{hex}")
+        );
+        assert!(normalize_join_code("rvault-invite:v1:abcd").is_err());
+        assert!(normalize_join_code("").is_err());
     }
 
     #[test]

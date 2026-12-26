@@ -36,6 +36,38 @@ pub struct SyncConfig {
     pub token: String,
 }
 
+/// Role of this device's sync token on a shared vault.
+/// Existing / local vaults default to [`SyncRole::Owner`] so older files keep
+/// working unchanged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncRole {
+    #[default]
+    Owner,
+    Member,
+}
+
+impl SyncRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyncRole::Owner => "owner",
+            SyncRole::Member => "member",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        if raw.eq_ignore_ascii_case("member") {
+            SyncRole::Member
+        } else {
+            SyncRole::Owner
+        }
+    }
+
+    pub fn is_member(self) -> bool {
+        matches!(self, SyncRole::Member)
+    }
+}
+
 /// Default number of days a contact stays restorable in *Recently Deleted*.
 pub const TRASH_RETENTION_DAYS: i64 = 30;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -912,6 +944,15 @@ impl Vault {
                 "choose a different vault to move into".into(),
             ));
         }
+        // Members may add and edit contacts inside the shared vault, and other
+        // vaults may move contacts *into* it. Moving or copying a contact *out*
+        // of a member vault is refused.
+        if self.sync_role()?.is_member() {
+            return Err(Error::MemberRestricted(
+                "Contacts in a shared member vault cannot be moved or copied out to another vault."
+                    .into(),
+            ));
+        }
         let mut source = self
             .contacts
             .get(id)
@@ -1005,6 +1046,7 @@ impl Vault {
     /// `dest` (SQLite `VACUUM INTO`, so the copy is a clean snapshot even while
     /// the vault is open). Refuses to overwrite an existing file.
     pub fn backup_to(&self, dest: impl AsRef<Path>) -> Result<()> {
+        self.require_owner_extract("backup or save a copy of")?;
         let dest = dest.as_ref();
         if dest.exists() {
             return Err(Error::AlreadyExists(dest.display().to_string()));
@@ -1403,6 +1445,44 @@ impl Vault {
             &crypto::record_aad(&self.vault_id, "__sync_config__"),
         )?;
         self.set_local("sync_config", &ct)
+    }
+
+    /// Sync role of this vault on this device. Missing / unreadable values
+    /// (older vault files) default to [`SyncRole::Owner`].
+    pub fn sync_role(&self) -> Result<SyncRole> {
+        let Some(ct) = self.get_local("sync_role")? else {
+            return Ok(SyncRole::Owner);
+        };
+        let parsed = crypto::decrypt(
+            &self.key,
+            &ct,
+            &crypto::record_aad(&self.vault_id, "__sync_role__"),
+        )
+        .ok()
+        .and_then(|plain| serde_json::from_slice::<SyncRole>(&plain).ok());
+        Ok(parsed.unwrap_or(SyncRole::Owner))
+    }
+
+    /// Persist the sync role (encrypted with the vault key, never synced).
+    pub fn set_sync_role(&mut self, role: SyncRole) -> Result<()> {
+        let plain = Zeroizing::new(serde_json::to_vec(&role)?);
+        let ct = crypto::encrypt(
+            &self.key,
+            &plain,
+            &crypto::record_aad(&self.vault_id, "__sync_role__"),
+        )?;
+        self.set_local("sync_role", &ct)
+    }
+
+    /// Member vaults cannot bulk-export, back up, or copy themselves.
+    pub fn require_owner_extract(&self, action: &str) -> Result<()> {
+        if self.sync_role()?.is_member() {
+            Err(Error::MemberRestricted(format!(
+                "A shared member vault cannot {action} its contacts."
+            )))
+        } else {
+            Ok(())
+        }
     }
 
     /// Lock settings for this vault on this device (encrypted with the vault

@@ -76,8 +76,12 @@ export function DeleteVaultDialog(props: { vault: VaultInfo; onClose: () => void
             <dl className="delete-vault-facts">
               <dt>Vault name</dt>
               <dd>{vault.name}</dd>
-              <dt>File name</dt>
-              <dd>{fileName}</dd>
+              {!vault.hide_path && (
+                <>
+                  <dt>File name</dt>
+                  <dd>{fileName}</dd>
+                </>
+              )}
               <dt>Contacts</dt>
               <dd>
                 {n}

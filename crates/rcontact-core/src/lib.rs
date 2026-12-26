@@ -13,9 +13,11 @@
 //! * [`redact`]  – keeps login passwords out of contacts sent to the UI
 //! * [`sync`]    – wire types + offline-first sync client for the rVaultSync server
 //! * [`links`]   – linked shared vaults shown inline in the main contact list
+//! * [`export`]  – bulk contact export (JSON / CSV / vCard), with member-vault rules
 
 pub mod crypto;
 pub mod error;
+pub mod export;
 pub mod links;
 pub mod lock;
 pub mod merge;

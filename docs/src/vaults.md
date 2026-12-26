@@ -43,6 +43,18 @@ Picking another vault **locks** the current vault and takes you to the unlock sc
 - **Rename** changes the name. Renaming the **open** vault changes the vault's own name, and the new name syncs to your other devices. Renaming any other vault only changes the name shown on this device.
 - **Remove…** takes the vault off the list. **The file is not deleted.** A vault in rContact's own folder moves to **Removed from the list**, where **Show Again** brings it back. A vault added from elsewhere is simply forgotten; add it again with **Open Existing Vault…**.
 
+## Shared vaults: owner and member
+
+A vault created on the sync server with a **creator token** has an **owner**. People who join with a member invite (`rvault-join:v1:…`) are **members**. Existing vaults that were never given a role stay owners, so older files keep working as before.
+
+Member vaults stay in rContact's private vault folder. The file path is hidden in Manage Vaults, including on a computer. A member can add and edit contacts in the shared vault, and can move contacts *into* it. A member cannot:
+
+- bulk-export contacts (JSON, CSV or vCard), including contacts that live in a linked member vault when exporting from a Personal vault;
+- save a backup or copy of the member vault;
+- move or copy contacts *out* of the member vault into another vault.
+
+If the owner revokes a member, or wipes the shared vault, rContact deletes that vault's local file (and its unlock shortcuts) as soon as it sees the revoke or wipe. A mistyped token or a network error does **not** delete anything.
+
 ## Linking a shared vault
 
 If several people share a vault, for example a **Company Vault**, you can **link** it to the vault you have open. Its contacts then appear in your contact list, mixed in with your own, and each shared contact shows a small badge with the linked vault's name.

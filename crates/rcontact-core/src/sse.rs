@@ -119,34 +119,70 @@ impl SseParser {
 }
 
 /// A live-sync event from the server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncEvent {
     /// Sent once right after connecting: the server's current highest `seq`.
     Ready { seq: i64 },
     /// Another device pushed `count` envelopes; the server's highest `seq` is now `seq`.
     Update { seq: i64, count: i64 },
+    /// This token was revoked. The stream then closes. Wipe the local shared vault.
+    TokenRevoked { vault_id: String },
+    /// The owner wiped the vault. Every stream on that vault then closes.
+    VaultWiped { vault_id: String },
 }
 
 impl SyncEvent {
     pub fn seq(&self) -> i64 {
-        match *self {
-            SyncEvent::Ready { seq } | SyncEvent::Update { seq, .. } => seq,
+        match self {
+            SyncEvent::Ready { seq } | SyncEvent::Update { seq, .. } => *seq,
+            SyncEvent::TokenRevoked { .. } | SyncEvent::VaultWiped { .. } => 0,
         }
+    }
+
+    /// `true` for events that mean this device must drop the local shared vault.
+    pub fn is_access_lost(&self) -> bool {
+        matches!(
+            self,
+            SyncEvent::TokenRevoked { .. } | SyncEvent::VaultWiped { .. }
+        )
     }
 
     /// Interpret a frame; `None` for unknown event names or malformed payloads.
     pub fn from_frame(frame: &SseFrame) -> Option<Self> {
         #[derive(Deserialize)]
-        struct Payload {
+        struct SeqPayload {
             seq: i64,
             #[serde(default)]
             count: i64,
         }
+        #[derive(Deserialize)]
+        struct AccessPayload {
+            #[serde(default)]
+            vault_id: String,
+            #[serde(default)]
+            reason: String,
+        }
         let kind = frame.event.as_str();
+        if kind == "token_revoked" || kind == "vault_wiped" {
+            let p: AccessPayload = serde_json::from_str(frame.data.trim()).unwrap_or(AccessPayload {
+                vault_id: String::new(),
+                reason: String::new(),
+            });
+            let _ = p.reason;
+            return Some(if kind == "token_revoked" {
+                SyncEvent::TokenRevoked {
+                    vault_id: p.vault_id,
+                }
+            } else {
+                SyncEvent::VaultWiped {
+                    vault_id: p.vault_id,
+                }
+            });
+        }
         if kind != "ready" && kind != "update" {
             return None;
         }
-        let p: Payload = serde_json::from_str(frame.data.trim()).ok()?;
+        let p: SeqPayload = serde_json::from_str(frame.data.trim()).ok()?;
         if p.seq < 0 {
             return None;
         }
@@ -289,5 +325,26 @@ mod tests {
     fn update_without_count_defaults_to_zero() {
         let ev = events(&[b"event: update\ndata: {\"seq\":2}\n\n"]);
         assert_eq!(ev, vec![SyncEvent::Update { seq: 2, count: 0 }]);
+    }
+
+    #[test]
+    fn parses_token_revoked_and_vault_wiped() {
+        let ev = events(&[
+            b"event: token_revoked\ndata: {\"vault_id\":\"vault-a\",\"reason\":\"token_revoked\"}\n\n",
+            b"event: vault_wiped\ndata: {\"vault_id\":\"vault-a\",\"reason\":\"vault_wiped\"}\n\n",
+        ]);
+        assert_eq!(
+            ev,
+            vec![
+                SyncEvent::TokenRevoked {
+                    vault_id: "vault-a".into()
+                },
+                SyncEvent::VaultWiped {
+                    vault_id: "vault-a".into()
+                }
+            ]
+        );
+        assert!(ev[0].is_access_lost());
+        assert!(ev[1].is_access_lost());
     }
 }

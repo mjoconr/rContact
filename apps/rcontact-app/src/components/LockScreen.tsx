@@ -3,6 +3,7 @@ import { migrateLastVault, pickInitialVault } from "../lastVault";
 import { backend, errorText } from "../api";
 import type { ImportStats, KnownVaults, QuickUnlockStatus, VaultFile, VaultInfo } from "../types";
 import { ImportDialog, JoinDialog, NewVaultDialog } from "./Dialogs";
+import { JoinSharedDialog } from "./Sharing";
 import { PasswordInput } from "./Field";
 import { Modal } from "./Modal";
 import { ConnectVaultDialog } from "./Pairing";
@@ -42,7 +43,7 @@ export function LockScreen(props: {
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [dialog, setDialog] = useState<"new" | "import" | "join" | "connect" | "manage" | null>(null);
+  const [dialog, setDialog] = useState<"new" | "import" | "join" | "join-shared" | "connect" | "manage" | null>(null);
   const mobileApp = useIsMobileApp();
   const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
   const [usePassword, setUsePassword] = useState(false);
@@ -317,6 +318,10 @@ export function LockScreen(props: {
           <button type="button" className="link muted-link" onClick={() => setDialog("join")}>
             Add a synced vault by typing the details…
           </button>
+          {" · "}
+          <button type="button" className="link muted-link" onClick={() => setDialog("join-shared")}>
+            Join a shared vault with an invite…
+          </button>
         </p>
         {(vaults.length > 0 || !mobileApp) && (
           <p className="import-link">
@@ -368,6 +373,11 @@ export function LockScreen(props: {
         />
       )}
       {dialog === "join" && <JoinDialog onClose={() => setDialog(null)} onJoined={(v) => props.onUnlocked(v)} />}
+      {dialog === "join-shared" && (
+        <Modal title="Join a shared vault" onClose={() => setDialog(null)}>
+          <JoinSharedDialog onClose={() => setDialog(null)} onJoined={(v) => props.onUnlocked(v)} />
+        </Modal>
+      )}
       {dialog === "manage" && (
         <Modal title="Manage Vaults" onClose={() => setDialog(null)} wide>
           <VaultManager

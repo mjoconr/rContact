@@ -26,6 +26,26 @@ pub enum Error {
     Sync(String),
     #[error("sync not configured for this vault")]
     SyncNotConfigured,
+    /// The vault sync token was revoked (HTTP 403 `token_revoked` or SSE).
+    #[error("this vault sync token has been revoked")]
+    TokenRevoked,
+    /// The shared vault was wiped on the server (HTTP 410 `vault_wiped` or SSE).
+    #[error("this shared vault was removed from the sync server")]
+    VaultWiped {
+        vault_id: Option<String>,
+        wiped_at: Option<i64>,
+    },
+    /// A member-role vault refused a bulk export, backup, or move-out.
+    #[error("{0}")]
+    MemberRestricted(String),
+}
+
+impl Error {
+    /// `true` when the server explicitly revoked this token or wiped the vault.
+    /// Generic 401 / network failures are **not** access-loss signals.
+    pub fn is_access_lost(&self) -> bool {
+        matches!(self, Error::TokenRevoked | Error::VaultWiped { .. })
+    }
 }
 
 impl From<reqwest::Error> for Error {

@@ -199,7 +199,8 @@ export function VaultManager(p: {
                     <b>{v.label}</b>
                     {isOpen && <span className="vault-tag on">Open</span>}
                     {v.external && <span className="vault-tag">Outside the vault folder</span>}
-                    {!mobileApp && (
+                    {v.hide_path && <span className="vault-tag">Shared member vault</span>}
+                    {!mobileApp && !v.hide_path && (
                       <div className="vault-path" title={v.path}>
                         {v.path}
                       </div>
@@ -272,7 +273,7 @@ export function VaultManager(p: {
                 <div className="vault-row">
                   <div className="vault-main">
                     <span>{v.label}</span>
-                    {!mobileApp && <div className="vault-path">{v.path}</div>}
+                    {!mobileApp && !v.hide_path && <div className="vault-path">{v.path}</div>}
                   </div>
                   <div className="vault-actions">
                     <button onClick={() => void act(() => backend.restoreVault(v.path))} disabled={busy}>

@@ -32,6 +32,10 @@ The list is sorted by **company** name. Contacts without a company are sorted by
 
 Deleted contacts go to **Recently Deleted** and can be restored for 30 days.
 
+## A shared vault disappeared from this device
+
+If the owner revoked your access or wiped the shared vault, rContact deletes the local copy and explains why. A wrong token or a network problem does not delete a vault. Ask the owner for a new invite if you still need access.
+
 ## Sync says "Offline — will retry"
 
 The device can't reach the sync server. Check your internet or network connection and the server address in **Settings → Sync**. rContact tries again by itself. The server must use HTTPS, except on localhost, your local network or Tailscale.

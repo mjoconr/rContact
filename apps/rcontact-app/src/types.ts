@@ -199,6 +199,8 @@ export interface VaultFile {
   external?: boolean;
   /** Removed from the list (the file is kept and can be shown again). */
   hidden?: boolean;
+  /** Member-role shared vaults hide the file path. */
+  hide_path?: boolean;
 }
 
 /** The vault list for the switcher and Manage Vaults. */
@@ -230,12 +232,17 @@ export interface VaultInfo {
   linked_vaults?: LinkedVaultView[];
   /** Linked vaults that could not be opened on this device. */
   link_notices?: LinkNotice[];
+  /** `owner` or `member` for this vault's sync token. Missing means owner. */
+  sync_role?: "owner" | "member" | string;
+  /** Member vaults hide the file path. */
+  hide_path?: boolean;
 }
 
 export interface LinkedVaultView {
   vault_id: string;
   name: string;
   unlocked: boolean;
+  sync_role?: "owner" | "member" | string;
 }
 
 export interface LinkNotice {
@@ -531,6 +538,61 @@ export function trashAge(deletedAt: number | null | undefined, now = Date.now())
     ago: days === 0 ? "Deleted today" : `Deleted ${days}d ago`,
     left: leftDays === 0 ? "removed soon" : leftDays === 1 ? "1 day left" : `${leftDays} days left`,
   };
+}
+
+export interface CreatorConfigView {
+  server_url: string;
+  has_token: boolean;
+}
+
+export interface TokenMeta {
+  id: string;
+  label: string;
+  role: string;
+  created_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+export interface InviteMeta {
+  id: string;
+  label: string;
+  created_at: number;
+  expires_at: number;
+  redeemed_at: number | null;
+  revoked_at: number | null;
+}
+
+export interface SharingView {
+  tokens: TokenMeta[];
+  invites: InviteMeta[];
+}
+
+export interface MintedInviteView {
+  invite_id: string;
+  code: string;
+  label: string;
+  expires_at: number;
+}
+
+export interface AccessLostNotice {
+  vault_id: string;
+  reason: string;
+  main: boolean;
+  message: string;
+}
+
+export function isMemberVault(role: string | undefined | null): boolean {
+  return role === "member";
+}
+
+export function contactLivesInMemberVault(
+  vault: VaultInfo,
+  contactVaultId?: string | null,
+): boolean {
+  if (!contactVaultId || contactVaultId === vault.vault_id) return isMemberVault(vault.sync_role);
+  const linked = (vault.linked_vaults ?? []).find((v) => v.vault_id === contactVaultId);
+  return isMemberVault(linked?.sync_role);
 }
 
 /** Payload of the `sync-remote-updated` event (a background / live sync changed this device). */

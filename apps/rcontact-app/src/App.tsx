@@ -33,7 +33,7 @@ import type {
   RemoteUpdate,
   VaultInfo,
 } from "./types";
-import { contactKey, DEFAULT_LOCK_SETTINGS, newContact, parseContactKey, TRASH_RETENTION_DAYS } from "./types";
+import { contactKey, contactLivesInMemberVault, DEFAULT_LOCK_SETTINGS, newContact, parseContactKey, TRASH_RETENTION_DAYS } from "./types";
 /** Returning to the app triggers a catch-up sync, at most this often. */
 const FOREGROUND_SYNC_MIN_MS = 5000;
 
@@ -94,6 +94,28 @@ export default function App() {
       .onBackendLocked((reason) => {
         setLockNotice(lockReasonText(reason));
         setVault(null);
+      })
+      .then((u) => (alive ? (unlisten = u) : u()))
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let alive = true;
+    backend
+      .onAccessLost((n) => {
+        if (n.main) {
+          setLockNotice(n.message);
+          setVault(null);
+        } else {
+          void backend.vaultInfo().then((v) => {
+            if (v) setVault(v);
+          });
+        }
       })
       .then((u) => (alive ? (unlisten = u) : u()))
       .catch(() => {});
@@ -716,7 +738,14 @@ function MainWindow(props: {
       setMobileView("list");
       setDraft(saved);
     });
-  const onMove = () => (dirty ? notify("Please Save your changes first.") : setDialog("share"));
+  const memberContact = contactLivesInMemberVault(vault, saved?.vault_id);
+  const onMove = () => {
+    if (memberContact) {
+      notify("Contacts in a shared member vault cannot be moved or copied out.");
+      return;
+    }
+    dirty ? notify("Please Save your changes first.") : setDialog("share");
+  };
   const canActOnSaved = !isNew && !!saved;
 
   // Phone toolbar: Back on the left, Cancel (only while editing) + Save on the right, and the
@@ -739,7 +768,7 @@ function MainWindow(props: {
       <MoreMenu
         items={[
           { key: "new", label: "New contact", onSelect: onNew },
-          { key: "move", label: "Move to vault…", onSelect: onMove, disabled: !canActOnSaved },
+          { key: "move", label: "Move to vault…", onSelect: onMove, disabled: !canActOnSaved || memberContact },
           { key: "delete", label: "Delete contact", onSelect: onDelete, disabled: !canActOnSaved, danger: true, separated: true },
         ]}
       />
@@ -755,13 +784,15 @@ function MainWindow(props: {
       <button onClick={onCancel} disabled={!dirty && !isNew}>
         Cancel
       </button>
-      <button
-        onClick={onMove}
-        disabled={!canActOnSaved}
-        title="Move this contact to another vault (e.g. a shared company vault)"
-      >
-        ⇪ Move…
-      </button>
+      {!memberContact && (
+        <button
+          onClick={onMove}
+          disabled={!canActOnSaved}
+          title="Move this contact to another vault (e.g. a shared company vault)"
+        >
+          ⇪ Move…
+        </button>
+      )}
       {dirty && <span className="unsaved">● unsaved changes</span>}
       {/* Delete sits at the far end of the toolbar, away from Save, and is
           styled quietly so it is hard to press by accident. */}
@@ -925,6 +956,13 @@ function MainWindow(props: {
           onVaultDeleted={() => {
             setDialog(null);
             props.onVaultDeleted();
+          }}
+          onVaultOpened={(v) => {
+            setDialog(null);
+            props.onOpened(v);
+          }}
+          onVaultUpdated={(v) => {
+            props.setVault(v);
           }}
           initialTab={settingsTab}
           onClose={() => setDialog(null)}

@@ -23,6 +23,21 @@ The manual way also works: **Add a synced vault by typing the details…**, with
 
 On iPhone and iPad, **.MDB** import is not available; bring vaults onto the device with a synced vault.
 
+## Creator tokens and shared vaults
+
+A trusted device can save an optional **creator token** in **Settings → Sync**. The token is stored on this device only and is never shown again. With it, **Create shared vault on server** creates the vault locally, registers it on the server, and turns sync on in one step. You do not need to SSH into the server.
+
+The owner of a synced vault sees **Sharing & Members**:
+
+- **Mint member invite** makes a one-time `rvault-join:v1:…` code. Copy it and send it privately. The code is shown once.
+- Active member tokens and pending invites are listed by label, role and dates. Secrets are never listed.
+- **Revoke** on a member removes that one client. Their device deletes its local copy of the shared vault.
+- **Wipe shared vault for all clients** asks twice, then deletes the vault on the server. Every client that still syncs it removes its local copy.
+
+To join, use **Join a shared vault with an invite…** on the unlock screen, or **Settings → Sync → Join a shared vault**. Enter the server address, the invite code and the shared vault's master password. The vault is stored in rContact's private folder as a member vault. If another vault is already open, you can link the shared vault into it straight away.
+
+See [Shared vaults: owner and member](vaults.md#shared-vaults-owner-and-member) for what a member can and cannot do.
+
 ## Invite codes
 
 A sync server administrator can create an invite code (`rvault-invite:v1:…`). Install rContact, create a vault with your own master password, import your contacts, then open **Settings → Sync → Use an Invite Code**, paste the code (or tap **Scan QR** on iPhone) and press **Connect & Sync**. The master password is asked once more. Only a vault that has never synced can use an invite.
@@ -32,6 +47,8 @@ A sync server administrator can create an invite code (`rvault-invite:v1:…`). 
 Once sync is set up, rContact syncs automatically: shortly after unlocking, a few seconds after you save or delete a contact, and every 5 minutes while the vault is open. Background syncs never pop up errors; the toolbar shows "Synced 2m ago" or "Offline — will retry". The **Sync** button still syncs on demand.
 
 While a vault is unlocked, changes made on another device usually appear within a second or two. Coming back to the app also syncs straight away.
+
+When sync is set up, rContact also asks the server for this vault's status on unlock and during sync. That refreshes whether this device is the owner or a member, and notices if the token was revoked or the vault was wiped.
 
 Syncing a vault also syncs every unlocked [linked vault](vaults.md#linking-a-shared-vault), each with its own sync settings. A contact someone else adds to a shared vault appears in your combined list after that sync. rVaultSync does not need a separate setting for this: the link is stored as ordinary encrypted records inside your own vault.
 

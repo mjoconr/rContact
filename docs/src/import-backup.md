@@ -30,13 +30,17 @@ Other options: `--csv-dir DIR` imports an already exported folder of CSV files, 
 
 You can also copy the vault files from the [vault folder](install.md#where-your-vaults-live).
 
+A **member** of a shared vault cannot save a backup or copy of that vault.
+
 ## Emergency Sheet
 
 **Settings → Backup & Import → 🖨 Print Emergency Sheet** prints a page with the vault name, Vault ID, sync server, recovery steps and blank lines to **write the master password by hand**. It never prints the password or any vault contents.
 
 ## Export
 
-Apart from the encrypted backup, rContact has no export to other formats such as CSV or vCard.
+**Settings → Backup & Import** can export contacts as JSON, CSV or vCard. Login passwords are included, so keep the file private.
+
+A member of a shared vault cannot bulk-export. When you export from a Personal vault, contacts that live in a linked member vault are left out.
 
 ## Opening a backup or a vault from elsewhere (desktop)
 
