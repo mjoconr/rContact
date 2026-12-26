@@ -5,7 +5,7 @@
 # Using rContact
 
 - [Installing rContact](install.md)
-- [Vaults: creating, opening and locking](vaults.md)
+- [Vaults: creating, opening, locking and closing](vaults.md)
 - [The contact list and searching](contact-list.md)
 - [Editing contacts](editing-contacts.md)
 - [Notes and custom fields](notes.md)

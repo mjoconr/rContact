@@ -47,6 +47,7 @@ sync between your devices.
 - **One-click encrypted backup** and a printable **Emergency Sheet**.
 - **Quick Unlock** with the system keychain (optional, per vault, per device).
 - Windows, macOS, Linux and iPhone from one codebase (Tauri 2 + React).
+- On desktop, closing the window hides rContact to the tray / menu bar; quit from the File menu, macOS Quit, or the tray **Quit** item. Auto-lock still runs while the window is hidden.
 - Optional **self-hosted, zero-knowledge sync server** with quiet
   **background sync** — your server never sees your data.
 - **Automatic update checks** with signed updates on desktop.

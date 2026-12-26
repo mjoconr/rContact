@@ -80,6 +80,13 @@ When you unlock your vault, linked vaults on this device unlock with it. If a li
 
 While locked, nothing in the vault can be read.
 
+## Closing the window (desktop)
+
+On Windows, macOS and Linux, the window close button hides rContact and leaves it running. The vault stays subject to the same auto-lock rules while the window is hidden.
+
+- **Show the window again:** left-click the tray icon (Windows) or menu-bar icon (macOS), or choose **Show** from that icon's menu. On macOS you can also click the Dock icon. On some Linux desktops the tray does not report left clicks; use **Show** in the menu.
+- **Quit for real:** **File → Exit** (Windows) or **File → Quit** (Linux), **Quit rContact** / **Cmd+Q** on macOS, or **Quit** in the tray / menu-bar menu.
+
 ## Quick Unlock and the app PIN (optional)
 
 Both are off by default and set per vault, per device, in **Settings → Security**.
