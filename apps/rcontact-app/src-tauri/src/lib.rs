@@ -15,6 +15,8 @@
 //!   [`SECRET_AUTH_REQUIRED`] until `authorize_secret_access` succeeds.
 
 mod address_lookup;
+#[cfg(desktop)]
+mod desktop_shell;
 mod linked_session;
 mod live_sync;
 mod pairing;
@@ -2662,10 +2664,19 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     // Native voice search for the search box (iPhone; reports unavailable on desktop).
     let builder = builder.plugin(tauri_plugin_voice_search::init());
+    // Close-to-tray, the tray / menu-bar icon and the desktop menus exist only
+    // on Windows, macOS and Linux. Mobile builds skip this so they still compile.
+    #[cfg(desktop)]
+    let builder = builder
+        .menu(desktop_shell::app_menu)
+        .on_menu_event(desktop_shell::on_menu_event)
+        .on_window_event(desktop_shell::on_window_event);
     builder
         .manage(AppState::default())
         .setup(|app| {
             spawn_auto_lock(app.handle().clone());
+            #[cfg(desktop)]
+            desktop_shell::setup_tray(app.handle())?;
             #[cfg(target_os = "linux")]
             enable_spell_checking(app.handle());
             Ok(())
@@ -2751,8 +2762,16 @@ pub fn run() {
             sharing::wipe_shared_vault,
             sharing::export_contacts_file,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running rContact");
+        .build(tauri::generate_context!())
+        .expect("error while running rContact")
+        .run(|app_handle, event| {
+            #[cfg(desktop)]
+            desktop_shell::on_run_event(app_handle, &event);
+            #[cfg(not(desktop))]
+            {
+                let _ = (app_handle, event);
+            }
+        });
 }
 
 /// Normalise and validate a web address typed into a Login's Website field.

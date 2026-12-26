@@ -48,6 +48,10 @@ Changing the master password on one device does not yet update other devices. Th
 
 The Windows installers are currently unsigned. Choose **More info → Run anyway**.
 
+## Closing the window did not quit rContact
+
+On a computer, closing the window hides rContact and leaves it running so auto-lock and background sync can continue. Open it again from the tray or menu-bar icon (**Show**, or a left click where the desktop supports it) or, on macOS, from the Dock. Quit from **File → Exit** / **File → Quit**, macOS **Quit** / **Cmd+Q**, or **Quit** on the tray menu. On Linux the tray needs an AppIndicator library (for example `libayatana-appindicator3`); if the icon is missing, **Show** is unavailable until that library is installed.
+
 ## Import doesn't see my METZ database
 
 Close METZ Phones Pro first. Import is available on desktop only.

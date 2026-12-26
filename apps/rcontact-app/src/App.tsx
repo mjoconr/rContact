@@ -103,6 +103,26 @@ export default function App() {
     };
   }, []);
 
+  // Closing the desktop window hides it; auto-lock still runs. When the window
+  // is shown again, drop any unlocked UI if the backend already locked.
+  useEffect(() => {
+    const syncLock = () => {
+      if (document.visibilityState !== "visible") return;
+      backend
+        .vaultInfo()
+        .then((info) => {
+          if (!info) setVault(null);
+        })
+        .catch(() => setVault(null));
+    };
+    document.addEventListener("visibilitychange", syncLock);
+    window.addEventListener("focus", syncLock);
+    return () => {
+      document.removeEventListener("visibilitychange", syncLock);
+      window.removeEventListener("focus", syncLock);
+    };
+  }, []);
+
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let alive = true;

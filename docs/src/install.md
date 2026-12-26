@@ -25,6 +25,10 @@ The macOS installers are signed and notarized by Apple. The Windows installers a
 
 An Android build exists and is produced by the project's release workflow as a signed app bundle for Google Play. It is not attached to the GitHub Releases page. See the [Android build notes](https://github.com/mjoconr/rContact/blob/main/docs/ANDROID_BUILD.md) if you build it yourself.
 
+## Closing and quitting (desktop)
+
+Closing the rContact window hides it; the app keeps running in the background (system tray on Windows and Linux, menu bar on macOS). Auto-lock still applies. To show the window, use the tray / menu-bar icon (or the Dock on macOS). To quit, use **File → Exit** or **File → Quit**, macOS **Quit** / **Cmd+Q**, or **Quit** on the tray menu. See [Closing the window](vaults.md#closing-the-window-desktop).
+
 ## Automatic updates (desktop)
 
 On desktop, rContact quietly checks GitHub Releases shortly after it starts. When a newer version exists, a notice **"rContact vX.Y.Z is available"** appears with **Update & Restart** and **Dismiss** buttons. You can also use **Settings → About → Check for Updates** at any time. Updates are checked against a signature before they are installed. If you are offline, the check does nothing.
