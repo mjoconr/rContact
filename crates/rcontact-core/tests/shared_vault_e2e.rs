@@ -416,7 +416,11 @@ fn access_denied(st: &MockState, vault: &str, bearer: &str) -> (u16, String, &'s
     err(401, "unauthorized")
 }
 
-async fn serve_conn(mut sock: tokio::net::TcpStream, state: Shared, sse_event: Arc<Mutex<Option<String>>>) {
+async fn serve_conn(
+    mut sock: tokio::net::TcpStream,
+    state: Shared,
+    sse_event: Arc<Mutex<Option<String>>>,
+) {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 16384];
     let head_end = loop {
@@ -623,10 +627,9 @@ async fn member_restrictions_export_backup_move_out() {
         .await
         .unwrap();
     let member_path = vault_path(dir.path(), "member");
-    let (mut member, _, _) =
-        join_shared_vault(&member_path, &mock.url, &invite.code, PW, None)
-            .await
-            .unwrap();
+    let (mut member, _, _) = join_shared_vault(&member_path, &mock.url, &invite.code, PW, None)
+        .await
+        .unwrap();
     assert_eq!(member.sync_role().unwrap(), SyncRole::Member);
 
     // Editing inside the member vault works.
@@ -647,8 +650,7 @@ async fn member_restrictions_export_backup_move_out() {
         .is_err());
 
     let personal_path = vault_path(dir.path(), "personal");
-    let mut personal =
-        Vault::create_with_kdf(&personal_path, "Personal", PW, KDF()).unwrap();
+    let mut personal = Vault::create_with_kdf(&personal_path, "Personal", PW, KDF()).unwrap();
     let mut home = Contact::new();
     home.company = "Home Co".into();
     personal.upsert_contact(home).unwrap();
@@ -699,10 +701,9 @@ async fn http_403_token_revoked_wipes_local_file_401_and_network_do_not() {
         .create_invite(owner.vault_id(), &CreateInviteRequest::default())
         .await
         .unwrap();
-    let (mut member, redeemed, _) =
-        join_shared_vault(&path, &mock.url, &invite.code, PW, None)
-            .await
-            .unwrap();
+    let (mut member, redeemed, _) = join_shared_vault(&path, &mock.url, &invite.code, PW, None)
+        .await
+        .unwrap();
 
     // Generic 401 (wrong token) must not delete the file.
     member
@@ -777,16 +778,14 @@ async fn http_410_vault_wiped_deletes_local_and_unlinks() {
         .await
         .unwrap();
     let member_path = vault_path(dir.path(), "member");
-    let (member, _, _) =
-        join_shared_vault(&member_path, &mock.url, &invite.code, PW, None)
-            .await
-            .unwrap();
+    let (member, _, _) = join_shared_vault(&member_path, &mock.url, &invite.code, PW, None)
+        .await
+        .unwrap();
     let member_id = member.vault_id().to_string();
     drop(member);
 
     let personal_path = vault_path(dir.path(), "personal");
-    let mut personal =
-        Vault::create_with_kdf(&personal_path, "Personal", PW, KDF()).unwrap();
+    let mut personal = Vault::create_with_kdf(&personal_path, "Personal", PW, KDF()).unwrap();
     let mut files = VaultFiles::new();
     files.insert(member_id.clone(), member_path.clone());
     links::link_vault(&mut personal, &member_path, PW, &files).unwrap();
@@ -868,8 +867,6 @@ async fn sse_open_403_token_revoked_is_not_generic_unauthorized() {
         let _ = sock.write_all(resp.as_bytes()).await;
     });
     let client = SyncClient::new(&url, "tok").unwrap();
-    let r = client
-        .open_events("vault-a", Duration::from_secs(2))
-        .await;
+    let r = client.open_events("vault-a", Duration::from_secs(2)).await;
     assert!(matches!(r, Err(EventsError::TokenRevoked)));
 }

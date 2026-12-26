@@ -53,9 +53,11 @@ pub fn error_is_access_lost(msg: &str) -> bool {
 
 pub fn notice_text(reason: &str) -> String {
     if reason == "vault_wiped" {
-        "This shared vault was remotely removed. The local copy on this device has been deleted.".into()
+        "This shared vault was remotely removed. The local copy on this device has been deleted."
+            .into()
     } else {
-        "Access to this shared vault was revoked. The local copy on this device has been deleted.".into()
+        "Access to this shared vault was revoked. The local copy on this device has been deleted."
+            .into()
     }
 }
 
@@ -128,7 +130,6 @@ pub async fn wipe_vault_access(app: &AppHandle, vault_id: &str, reason: &str) {
             message: message.clone(),
         },
     );
-
 }
 
 async fn resolve_path(app: &AppHandle, state: &AppState, vault_id: &str) -> Option<PathBuf> {

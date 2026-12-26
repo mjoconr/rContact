@@ -115,9 +115,7 @@ fn render_csv(contacts: &[Contact]) -> Result<String> {
         ])
         .map_err(|e| Error::Invalid(e.to_string()))?;
     }
-    let bytes = w
-        .into_inner()
-        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let bytes = w.into_inner().map_err(|e| Error::Invalid(e.to_string()))?;
     String::from_utf8(bytes).map_err(|e| Error::Invalid(e.to_string()))
 }
 
@@ -189,9 +187,13 @@ mod tests {
     fn vault_with(name: &str, company: &str) -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(format!("{name}.vault"));
-        let mut v =
-            Vault::create_with_kdf(&path, name, "export-test-password", KdfParams::insecure_for_tests())
-                .unwrap();
+        let mut v = Vault::create_with_kdf(
+            &path,
+            name,
+            "export-test-password",
+            KdfParams::insecure_for_tests(),
+        )
+        .unwrap();
         let mut c = Contact::new();
         c.company = company.into();
         c.first_name = "Pat".into();

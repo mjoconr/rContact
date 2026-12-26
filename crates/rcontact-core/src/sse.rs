@@ -164,10 +164,11 @@ impl SyncEvent {
         }
         let kind = frame.event.as_str();
         if kind == "token_revoked" || kind == "vault_wiped" {
-            let p: AccessPayload = serde_json::from_str(frame.data.trim()).unwrap_or(AccessPayload {
-                vault_id: String::new(),
-                reason: String::new(),
-            });
+            let p: AccessPayload =
+                serde_json::from_str(frame.data.trim()).unwrap_or(AccessPayload {
+                    vault_id: String::new(),
+                    reason: String::new(),
+                });
             let _ = p.reason;
             return Some(if kind == "token_revoked" {
                 SyncEvent::TokenRevoked {
