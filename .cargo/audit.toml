@@ -1,0 +1,21 @@
+# cargo audit configuration (read automatically by cargo audit, as run in
+# .github/workflows/ci.yml and .github/workflows/audit.yml).
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0724: zbus before 6.9.0 stops reading from the D-Bus
+    # connection when a message header has an unknown field (denial of service,
+    # local). Cargo.lock has two affected copies, and neither can move to 6.9 yet:
+    # - zbus 5.19.0, used on Linux/BSD by tauri-plugin-opener 2.7.3 and
+    #   tauri-plugin-single-instance 2.5.5. Both require zbus ^5.9, and so do
+    #   their newest releases, including the 3.0.0 alphas. The upstream move to
+    #   zbus 6 (tauri-apps/plugins-workspace #3759 for single-instance) is not
+    #   released. These two crates block the fix.
+    # - zbus 4.4.0, pulled in by secret-service 4.0.0. That is an optional
+    #   dependency of keyring 3.6.3 (async-secret-service) that this app does not
+    #   enable, so it is in the lockfile but not built. secret-service 4 needs
+    #   zbus ^4.
+    # Temporary. Revisit when tauri-plugin-opener and tauri-plugin-single-instance
+    # publish releases that depend on zbus 6.9 or later, then remove this entry.
+    # Checked 28 Dec 2026.
+    "RUSTSEC-2026-0724",
+]
