@@ -1,20 +1,28 @@
-# Privacy
+# Keep your data private
 
-rContact is local-first and collects no telemetry, analytics or crash reports. There are no accounts, no advertising and no trackers.
+rContact stays on your device unless you turn on sync or lookup.
 
-The only network connections it makes are started or configured by you:
+1. Open **Settings → General** to see address lookup.
 
-- **Self-hosted sync**, only if you set up a sync server. Only encrypted data and minimal sync details go to *your own* [rVaultSync](https://github.com/mjoconr/rVaultSync) server.
-- **Desktop update checks** from GitHub Releases.
-- **Address lookup**, only when you press **Look up** and then **Search** in an address. Only the text in the search bar is sent to OpenStreetMap's Nominatim service. Nothing is sent while you type. You can hide it in **Settings → General → Address lookup**.
+<img src="privacy-1-mac.png" alt="General settings showing address lookup and vault lock">
+
+rContact collects no ads, no accounts, and no tracking.
+
+Sync sends only scrambled data to **your** sync server. See the [rVaultSync manual](https://mjoconr.github.io/rVaultSync/).
+
+<div class="done">
+
+**Done.** You know what can leave the device.
+
+<img src="privacy-1-mac.png" alt="Settings General tab with the address lookup switch">
+
+</div>
+
+<details>
+<summary>More detail</summary>
+
+Address lookup sends only the search text, and only when you press **Search**. Desktop update checks contact GitHub Releases.
 
 The full policy is in [PRIVACY.md](https://github.com/mjoconr/rContact/blob/main/PRIVACY.md).
 
-## How your data is protected
-
-- Your master password is turned into a key with **Argon2id**, and every record is encrypted with **XChaCha20-Poly1305**.
-- Everything is encrypted: names, companies, addresses, phones, notes, logins, and the vault name.
-- The vault file on disk holds only encrypted data.
-- Data is decrypted only while the vault is unlocked.
-- Linking a shared vault stores that vault's data key wrapped with your vault's key. The wrapped key is encrypted like every other record. The linked vault never receives your vault's key.
-- rContact is a personal project and has not had an independent security audit.
+</details>

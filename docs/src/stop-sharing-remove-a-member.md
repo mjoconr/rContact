@@ -1,0 +1,32 @@
+# Stop sharing / remove a member
+
+You cut off one member. Their device loses the shared vault.
+
+1. Open **Settings → Shared**, then **Members**.
+
+2. Press **Revoke** next to the member.
+
+<img src="stop-sharing-remove-a-member-1-mac.png" alt="Member list with Revoke marked next to Alex Demo">
+
+3. Confirm the revoke.
+
+<div class="done">
+
+**Done.** That member is gone from the list.
+
+<img src="stop-sharing-remove-a-member-done-mac.png" alt="Member list after revoking the demo member">
+
+</div>
+
+## If it goes wrong
+
+- Unused invite: press **Revoke invite**.
+- Need them back: mint a new invite.
+- **Wipe shared vault…** deletes the vault for everyone. That cannot be undone.
+
+<details>
+<summary>More detail</summary>
+
+A revoked member's device deletes its local copy when it next sees the revoke. A wrong token does not delete a vault.
+
+</details>

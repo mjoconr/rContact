@@ -11,3 +11,4 @@ build-dir = "book"
 site-url = "/rContact/"
 git-repository-url = "https://github.com/mjoconr/rContact"
 edit-url-template = "https://github.com/mjoconr/rContact/edit/main/docs/{path}"
+additional-css = ["src/manual.css"]

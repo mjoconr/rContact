@@ -390,6 +390,7 @@ function createTauriBackend(): Backend {
 }
 
 export const backend: Backend = isTauri() ? createTauriBackend() : createMockBackend();
+// createMockBackend() reads ?shot=1&platform=mac|iphone so the manual can photograph the real UI.
 
 /** Turn whatever the backend threw into a friendly message. */
 export function errorText(e: unknown): string {

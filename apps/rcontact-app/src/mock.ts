@@ -39,44 +39,88 @@ function restoreMasked(c: Contact, prev: Contact | undefined) {
 
 const DEMO_PASSWORD = "demo";
 
+/** Screenshot / browser-preview contacts. Invented names, example.com mail, 555 phones. */
 function demoContacts(): Contact[] {
   const mk = (p: Partial<Contact>): Contact => ({ ...newContact(), id: crypto.randomUUID(), ...p });
   return [
     mk({
       row_num: 1,
-      company: "Australian Government",
+      company: "Northwind Traders Demo",
       last_name: "",
       first_name: "",
-      phone: "13 23 07",
-      websites: [{ label: "Web Site", value: "https://my.gov.au" }],
-      categories: ["Government"],
-      note1: "MyGov\nlogin: ron.demo\npassword: Demo#Pass123",
+      phone: "555-0100",
+      websites: [{ label: "Web Site", value: "https://northwind.example.com" }],
+      categories: ["Suppliers"],
+      note1: "Portal\nlogin: maya.chen@example.com\npassword: Demo#Pass123",
     }),
     mk({
       row_num: 2,
-      company: "PayPal",
-      websites: [{ label: "Web Site", value: "https://paypal.com" }],
+      company: "Mailbox Demo",
+      websites: [{ label: "Web Site", value: "https://mail.example.com" }],
       credentials: [
-        newCredential({ label: "PayPal", url: "https://paypal.com", username: "ron@example.com", password: "Sample-Only-9x" }),
+        newCredential({
+          label: "Mailbox Demo",
+          url: "https://mail.example.com",
+          username: "maya.chen@example.com",
+          password: "Sample-Only-9x",
+          totp_secret: "JBSWY3DPEHPK3PXP",
+          password_history: [{ password: "Older-Sample-1", changed_at: Date.now() - 86400000 * 12 }],
+        }),
       ],
     }),
     mk({
       row_num: 3,
-      first_name: "Rowan",
-      last_name: "Example",
-      address: { label: "Main", street: "1 Sample Street", city: "Adelaide", state: "SA", zip: "5000", country: "Australia" },
-      phone: "08 8000 0000",
+      first_name: "Maya",
+      last_name: "Chen",
+      address: { label: "Main", street: "1 Sample Street", city: "Sampleton", state: "SA", zip: "5000", country: "Australia" },
+      phone: "555-0101",
       phone_type: "Home",
-      phones: [{ label: "Mobile", value: "0400 000 000" }],
-      email: "ron@example.com",
+      phones: [{ label: "Mobile", value: "555-0102" }],
+      email: "maya.chen@example.com",
       categories: ["Family"],
-      note1: "Brother. Prefers phone calls.",
-      dates: [{ label: "Birthday", value: "1960-01-01" }],
+      note1: "Prefers phone calls.",
+      dates: [{ label: "Birthday", value: "1988-04-12" }],
     }),
-    mk({ row_num: 4, company: "Bunnings Warehouse", phone: "08 8000 1111", note2: "Card PIN 1234" }),
-    mk({ row_num: 5, first_name: "Alice", last_name: "Zed", company: "Fabrikam Demo", phone: "08 8000 2222" }),
-    mk({ row_num: 6, company: "3D Printing Co", phone: "08 8000 3333" }),
+    mk({ row_num: 4, company: "Harbor Print Demo", phone: "555-0103", note2: "Card PIN 1234" }),
+    mk({ row_num: 5, first_name: "Jordan", last_name: "Hale", company: "Contoso Demo", phone: "555-0104", email: "jordan.hale@example.com" }),
+    mk({ row_num: 6, company: "3D Sample Co", phone: "555-0105" }),
+    mk({
+      row_num: 7,
+      first_name: "Samira",
+      last_name: "Okonkwo",
+      company: "Lumen Desk Demo",
+      phone: "555-0106",
+      email: "samira.okonkwo@example.com",
+    }),
+    mk({
+      row_num: 8,
+      first_name: "Pat",
+      last_name: "Demo",
+      phone: "555-0107",
+      deleted_at: Date.now() - 86400000 * 2,
+    }),
   ];
+}
+
+function companyContacts(): Contact[] {
+  const mk = (p: Partial<Contact>): Contact => ({ ...newContact(), id: crypto.randomUUID(), ...p });
+  return [
+    mk({ row_num: 1, first_name: "Riley", last_name: "Ng", company: "Company Desk Demo", phone: "555-0201", email: "riley.ng@example.com" }),
+    mk({ row_num: 2, company: "Shared Supplies Demo", phone: "555-0202" }),
+  ];
+}
+
+export type MockOptions = {
+  /** Manual screenshots: look like the real app, with Mac or iPhone platform flags. */
+  screenshot?: boolean;
+  platform?: "mac" | "iphone";
+};
+
+function readShotOptions(): MockOptions | null {
+  if (typeof window === "undefined") return null;
+  const q = new URLSearchParams(window.location.search);
+  if (q.get("shot") !== "1") return null;
+  return { screenshot: true, platform: q.get("platform") === "iphone" ? "iphone" : "mac" };
 }
 
 const KW = /(?:^|[\s,;])(password|passwd|pwd|pw|pass|pin|login|user(?:name)?)\s*(?:[:=#]|\bis\b)\s*([^\s,;]+)/gi;
@@ -252,12 +296,32 @@ function haystack(c: Contact): string {
     .toLowerCase();
 }
 
-export function createMockBackend(): Backend {
+export function createMockBackend(opts?: MockOptions | null): Backend {
+  const shot = opts ?? readShotOptions();
+  const screenshot = !!shot?.screenshot;
+  const iphone = shot?.platform === "iphone";
+  const vaultFolder = screenshot
+    ? iphone
+      ? "/var/mobile/Containers/Data/Application/demo/vaults"
+      : "/Users/demo/Library/Application Support/io.github.mjoconr.rcontact/vaults"
+    : "/demo";
   const vaults = new Map<string, MockVault>();
-  const addVault = (name: string, password: string, contacts: Contact[]) => {
-    const path = `/demo/${name.replace(/[^a-z0-9]+/gi, "_")}.vault`;
-    const info: VaultInfo = { path, vault_id: crypto.randomUUID(), name, custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"], contact_count: contacts.length, trash_count: 0, has_sync: false, sync_rejected: 0, quarantined: [], sync_role: "owner", hide_path: false };
-    vaults.set(path, { info, password, contacts: new Map(contacts.map((c) => [c.id, c])), sync: null });
+  const addVault = (name: string, password: string, contacts: Contact[], extra?: Partial<VaultInfo> & { sync?: { url: string; token: string } | null }) => {
+    const path = `${vaultFolder}/${name.replace(/[^a-z0-9]+/gi, "_")}.vault`;
+    const info: VaultInfo = {
+      path,
+      vault_id: extra?.vault_id ?? crypto.randomUUID(),
+      name,
+      custom_labels: ["Custom1", "Custom2", "Custom3", "Custom4"],
+      contact_count: contacts.filter((c) => !c.deleted_at).length,
+      trash_count: contacts.filter((c) => c.deleted_at).length,
+      has_sync: extra?.has_sync ?? false,
+      sync_rejected: 0,
+      quarantined: [],
+      sync_role: extra?.sync_role ?? "owner",
+      hide_path: extra?.hide_path ?? iphone,
+    };
+    vaults.set(path, { info, password, contacts: new Map(contacts.map((c) => [c.id, c])), sync: extra?.sync ?? null });
     return info;
   };
   type MockVault = { info: VaultInfo; password: string; contacts: Map<string, Contact>; sync: { url: string; token: string } | null };
@@ -266,15 +330,25 @@ export function createMockBackend(): Backend {
     v.info.trash_count = all.filter((c) => c.deleted_at).length;
     v.info.contact_count = all.length - v.info.trash_count;
   };
-  addVault("Home Contacts (demo)", DEMO_PASSWORD, demoContacts());
-  addVault("Office Contacts (demo)", DEMO_PASSWORD, demoContacts().slice(2));
+  addVault(screenshot ? "Home" : "Home Contacts (demo)", DEMO_PASSWORD, demoContacts(), {
+    vault_id: screenshot ? "11111111-2222-4333-8444-555555555555" : undefined,
+  });
+  addVault(screenshot ? "Office" : "Office Contacts (demo)", DEMO_PASSWORD, demoContacts().filter((c) => !c.deleted_at).slice(2));
+  if (screenshot) {
+    addVault("Company Vault", DEMO_PASSWORD, companyContacts(), {
+      vault_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      has_sync: true,
+      sync_role: "owner",
+      sync: { url: "https://sync.example.com", token: "demo-not-a-real-token" },
+    });
+  }
   let open: string | null = null;
   /** Linked vault ids for the currently open vault (browser preview). */
   const linkedIds = new Set<string>();
   // Browser preview only: names set on this device, removed vaults and the last opened vault.
   const labels = new Map<string, string>();
   const hidden = new Set<string>();
-  let lastPath: string | null = null;
+  let lastPath: string | null = screenshot ? `${vaultFolder}/Home.vault` : null;
   const openedAt = new Map<string, number>();
   const fileOf = (v: MockVault): VaultFile => ({
     path: v.info.path,
@@ -324,19 +398,35 @@ export function createMockBackend(): Backend {
     return info;
   };
 
+  let creator: { server_url: string; token: string } | null = screenshot
+    ? { server_url: "https://sync.example.com", token: "demo-creator-not-real" }
+    : null;
+  let quickEnabled = false;
+  let pinEnabled = false;
+  const sharingTokens: { id: string; label: string; role: string; created_at: number; last_used_at: number | null; revoked_at: number | null }[] = [
+    { id: "tok-owner", label: "This device", role: "owner", created_at: Date.now() - 86400000 * 20, last_used_at: Date.now() - 3600000, revoked_at: null },
+    { id: "tok-member", label: "Alex Demo", role: "member", created_at: Date.now() - 86400000 * 4, last_used_at: Date.now() - 7200000, revoked_at: null },
+  ];
+  const sharingInvites: { id: string; label: string; created_at: number; expires_at: number; redeemed_at: number | null; revoked_at: number | null }[] = [];
+  const DEMO_QR =
+    "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyODAiIGhlaWdodD0iMjgwIj48cmVjdCB3aWR0aD0iMjgwIiBoZWlnaHQ9IjI4MCIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg==";
+
   return {
-    isMock: true,
+    isMock: !screenshot,
     listVaults: async () => delay(sortedFiles().filter((f) => !f.hidden)),
     knownVaults: async () => {
       const all = sortedFiles();
       const visible = all.filter((f) => !f.hidden);
       const last = open ?? (visible.some((f) => f.path === lastPath) ? lastPath : (visible[0]?.path ?? null));
-      return delay({ vaults: all, last_path: last, open_path: open, folder: "/demo" });
+      return delay({ vaults: all, last_path: last, open_path: open, folder: vaultFolder });
     },
     adoptLegacyLastVault: async () => delay(lastPath),
-    pickVaultFile: async () => null,
-    addExistingVault: async () => {
-      throw "Opening vault files needs the desktop app.";
+    pickVaultFile: async () => (screenshot ? `${vaultFolder}/Backup_Home.vault` : null),
+    addExistingVault: async (path) => {
+      if (!screenshot) throw "Opening vault files needs the desktop app.";
+      const existing = vaults.get(path) ?? [...vaults.values()][0];
+      if (!existing) throw "Vault not found";
+      return delay(fileOf(existing));
     },
     renameKnownVault: async (path, label) => {
       const name = label.trim();
@@ -627,23 +717,55 @@ export function createMockBackend(): Backend {
       src.shared_links = [...links.filter((l) => l !== link), newLink];
       return delay({ ...result, source: redact(src) });
     },
-    exportBackup: async () => {
-      throw "Encrypted backups need the desktop app (this is the browser preview).";
+    exportBackup: async (suggestedName) => {
+      if (!screenshot) throw "Encrypted backups need the desktop app (this is the browser preview).";
+      return delay(`/Users/demo/Documents/${suggestedName || "Home-backup.vault"}`);
     },
-    quickUnlockStatus: async () => ({ supported: false, enabled: false, pin_enabled: false, biometric: null }),
-    setQuickUnlock: async () => {
-      throw "Quick Unlock needs the desktop app (this is the browser preview).";
+    quickUnlockStatus: async () =>
+      screenshot
+        ? { supported: true, enabled: quickEnabled, pin_enabled: pinEnabled, biometric: iphone ? "Face ID" : "Touch ID" }
+        : { supported: false, enabled: false, pin_enabled: false, biometric: null },
+    setQuickUnlock: async (enabled, password) => {
+      if (!screenshot) throw "Quick Unlock needs the desktop app (this is the browser preview).";
+      if (enabled && password !== cur().password) throw "Wrong password — please try again (demo password is \"demo\")";
+      quickEnabled = enabled;
     },
-    quickUnlockVault: async () => {
-      throw "Quick Unlock needs the desktop app (this is the browser preview).";
+    quickUnlockVault: async (path) => {
+      if (!screenshot) throw "Quick Unlock needs the desktop app (this is the browser preview).";
+      const v = vaults.get(path);
+      if (!v) throw "Vault not found";
+      open = path;
+      lastPath = path;
+      openedAt.set(path, Date.now());
+      hidden.delete(path);
+      linkedIds.clear();
+      recount(v);
+      return delay(sessionInfo());
     },
-    setUnlockPin: async () => {
-      throw "PIN unlock needs the desktop or iPhone app (this is the browser preview).";
+    setUnlockPin: async (password, pin) => {
+      if (!screenshot) throw "PIN unlock needs the desktop or iPhone app (this is the browser preview).";
+      if (pin && password !== cur().password) throw "Wrong password — please try again (demo password is \"demo\")";
+      pinEnabled = !!pin;
     },
-    pinUnlockVault: async () => {
-      throw "PIN unlock needs the desktop or iPhone app (this is the browser preview).";
+    pinUnlockVault: async (path, pin) => {
+      if (!screenshot) throw "PIN unlock needs the desktop or iPhone app (this is the browser preview).";
+      if (pin.length < 4) throw "Wrong PIN";
+      const v = vaults.get(path);
+      if (!v) throw "Vault not found";
+      open = path;
+      lastPath = path;
+      openedAt.set(path, Date.now());
+      hidden.delete(path);
+      linkedIds.clear();
+      recount(v);
+      return delay(sessionInfo());
     },
-    platformInfo: async () => ({ kind: "desktop", os: "browser", mobile: false }),
+    platformInfo: async () =>
+      screenshot
+        ? iphone
+          ? { kind: "mobile", os: "ios", mobile: true }
+          : { kind: "desktop", os: "macos", mobile: false }
+        : { kind: "desktop", os: "browser", mobile: false },
     lookupAddress: async (query) => {
       const q = query.trim();
       if (!q) throw "Type part of an address to look up.";
@@ -653,13 +775,16 @@ export function createMockBackend(): Backend {
         { display_name: "1, Example Road, Testville, Victoria, 3000, Australia", street: "1 Example Road", city: "Testville", state: "VIC", zip: "3000", country: "Australia" },
       ];
     },
-    appVersion: async () => "0.0.0-preview",
-    checkForUpdate: async () => ({
-      available: false,
-      configured: false,
-      current_version: "0.0.0-preview",
-      message: "Auto-updates aren't configured in this dev build.",
-    }),
+    appVersion: async () => (screenshot ? "1.0.11" : "0.0.0-preview"),
+    checkForUpdate: async () =>
+      screenshot
+        ? { available: false, configured: true, current_version: "1.0.11", message: "rContact is up to date." }
+        : {
+            available: false,
+            configured: false,
+            current_version: "0.0.0-preview",
+            message: "Auto-updates aren't configured in this dev build.",
+          },
     installUpdate: async () => {
       throw new Error("Auto-updates aren't configured in this dev build.");
     },
@@ -729,10 +854,33 @@ export function createMockBackend(): Backend {
         }
       }, secs * 1000);
     },
-    importMdb: async () => {
-      throw "Importing .MDB files needs the desktop app (this is the browser preview).";
+    importMdb: async (_sourcePath, name, password) => {
+      if (!screenshot) throw "Importing .MDB files needs the desktop app (this is the browser preview).";
+      const info = addVault(name, password, demoContacts().filter((c) => !c.deleted_at));
+      open = info.path;
+      lastPath = open;
+      linkedIds.clear();
+      return delay({
+        vault: sessionInfo(),
+        stats: {
+          signature: "Standard Jet DB",
+          version: "8.00",
+          contacts: 6,
+          categories: 2,
+          phones: 8,
+          emails: 3,
+          addresses: 1,
+          dates: 1,
+          websites: 2,
+          extra_fields: 0,
+          call_log_entries: 0,
+          orphaned_rows: 0,
+          flagged_notes: 1,
+          suggested_logins: 1,
+        },
+      });
     },
-    pickImportSource: async () => null,
+    pickImportSource: async () => (screenshot ? "/Users/demo/Documents/family-phones.MDB" : null),
     getSyncConfig: async () => {
       const s = cur().sync;
       return s ? { server_url: s.url, has_token: !!s.token } : null;
@@ -745,14 +893,30 @@ export function createMockBackend(): Backend {
       if (!cur().sync) throw "Sync is not set up for this vault yet";
       return delay({ pulled: 0, pushed: 0, applied: 0, merged: 0, conflicts: 0, conflict_copies: 0, rejected: 0, retries: 0, latest_seq: 0 });
     },
-    joinVault: async () => {
-      throw "Joining a synced vault needs the desktop or iPhone app.";
+    joinVault: async (serverUrl, token, vaultId, password, name) => {
+      if (!screenshot) throw "Joining a synced vault needs the desktop or iPhone app.";
+      const info = addVault(name || "Home", password, demoContacts().filter((c) => !c.deleted_at), {
+        vault_id: vaultId,
+        has_sync: true,
+        sync: { url: serverUrl, token },
+      });
+      open = info.path;
+      lastPath = open;
+      linkedIds.clear();
+      return delay(sessionInfo());
     },
     pairingInfo: async () => {
-      throw "Pairing needs the desktop app (this is the browser preview).";
+      if (!screenshot) throw "Pairing needs the desktop app (this is the browser preview).";
+      const s = cur().sync;
+      if (!s) throw "Save the sync server address and token first.";
+      return delay({ qr: DEMO_QR, vault_name: cur().info.name, server_url: s.url });
     },
     copyPairingCode: async () => {
-      throw "Pairing needs the desktop app (this is the browser preview).";
+      if (!screenshot) throw "Pairing needs the desktop app (this is the browser preview).";
+      const s = cur().sync;
+      if (!s) throw "Save the sync server address and token first.";
+      const code = `rcontact://pair?url=${encodeURIComponent(s.url)}&vault=${cur().info.vault_id}&name=${encodeURIComponent(cur().info.name)}&token=demo-not-a-real-token`;
+      await navigator.clipboard?.writeText(code);
     },
     previewPairingCode: async (code) => {
       let u: URL;
@@ -768,44 +932,128 @@ export function createMockBackend(): Backend {
         vault_name: u.searchParams.get("name") || "Synced vault",
       };
     },
-    joinVaultFromCode: async () => {
-      throw "Joining a synced vault needs the desktop or iPhone app.";
+    joinVaultFromCode: async (code, password, name) => {
+      if (!screenshot) throw "Joining a synced vault needs the desktop or iPhone app.";
+      const preview = await (async () => {
+        const u = new URL(code.trim());
+        return {
+          server_url: u.searchParams.get("url") ?? "https://sync.example.com",
+          vault_id: u.searchParams.get("vault") ?? "11111111-2222-4333-8444-555555555555",
+          vault_name: u.searchParams.get("name") || "Home",
+        };
+      })();
+      const info = addVault(name || preview.vault_name, password, demoContacts().filter((c) => !c.deleted_at), {
+        vault_id: preview.vault_id,
+        has_sync: true,
+        sync: { url: preview.server_url, token: "demo-not-a-real-token" },
+      });
+      open = info.path;
+      lastPath = open;
+      linkedIds.clear();
+      return delay(sessionInfo());
     },
-    applyPairingCode: async () => {
-      throw "Pairing needs the desktop app (this is the browser preview).";
+    applyPairingCode: async (code) => {
+      if (!screenshot) throw "Pairing needs the desktop app (this is the browser preview).";
+      const u = new URL(code.trim());
+      cur().sync = { url: u.searchParams.get("url") ?? "https://sync.example.com", token: "demo-not-a-real-token" };
+      cur().info.has_sync = true;
     },
-    applySyncInvite: async () => {
-      throw "Invite codes need the desktop or iPhone app (this is the browser preview).";
+    applySyncInvite: async (inviteCode, password) => {
+      if (!screenshot) throw "Invite codes need the desktop or iPhone app (this is the browser preview).";
+      if (password !== cur().password) throw "Wrong password — please try again (demo password is \"demo\")";
+      if (!inviteCode.trim().startsWith("rvault-invite:")) throw "That isn't an invite code.";
+      cur().info.vault_id = "99999999-aaaa-4bbb-8ccc-dddddddddddd";
+      cur().info.has_sync = true;
+      cur().sync = { url: "https://sync.example.com", token: "demo-not-a-real-token" };
+      return delay({
+        invite: { server_url: "https://sync.example.com", vault_id: cur().info.vault_id, label: "Home sync" },
+        vault: sessionInfo(),
+        report: { pulled: 0, pushed: cur().info.contact_count, applied: 0, merged: 0, conflicts: 0, conflict_copies: 0, rejected: 0, retries: 0, latest_seq: 1 },
+        sync_error: null,
+      });
     },
     onAccessLost: async () => () => {},
-    getCreatorConfig: async () => ({ server_url: "", has_token: false }),
-    setCreatorConfig: async () => {
-      throw "Creator tokens need the desktop or iPhone app.";
+    getCreatorConfig: async () =>
+      creator ? { server_url: creator.server_url, has_token: !!creator.token } : { server_url: screenshot ? "https://sync.example.com" : "", has_token: false },
+    setCreatorConfig: async (serverUrl, token) => {
+      if (!screenshot) throw "Creator tokens need the desktop or iPhone app.";
+      creator = { server_url: serverUrl, token: token || creator?.token || "demo-creator-not-real" };
+      return { server_url: creator.server_url, has_token: true };
     },
-    clearCreatorToken: async () => ({ server_url: "", has_token: false }),
-    createSharedVault: async () => {
-      throw "Creating a shared vault on the server needs the desktop or iPhone app.";
+    clearCreatorToken: async () => {
+      creator = creator ? { server_url: creator.server_url, token: "" } : null;
+      return { server_url: creator?.server_url ?? "", has_token: false };
     },
-    joinSharedVault: async () => {
-      throw "Joining a shared vault needs the desktop or iPhone app.";
+    createSharedVault: async (name, password) => {
+      if (!screenshot) throw "Creating a shared vault on the server needs the desktop or iPhone app.";
+      const info = addVault(name, password, [], {
+        has_sync: true,
+        sync_role: "owner",
+        sync: { url: creator?.server_url || "https://sync.example.com", token: "demo-not-a-real-token" },
+      });
+      open = info.path;
+      lastPath = open;
+      linkedIds.clear();
+      return delay(sessionInfo());
     },
-    listSharing: async () => ({ tokens: [], invites: [] }),
-    mintMemberInvite: async () => {
-      throw "Member invites need the desktop or iPhone app.";
+    joinSharedVault: async (serverUrl, joinCode, password, name, linkIntoOpen) => {
+      if (!screenshot) throw "Joining a shared vault needs the desktop or iPhone app.";
+      if (!joinCode.trim().startsWith("rvault-join:")) throw "That isn't a member invite code.";
+      const info = addVault(name || "Company Vault", password, companyContacts(), {
+        has_sync: true,
+        sync_role: "member",
+        hide_path: true,
+        sync: { url: serverUrl, token: "demo-not-a-real-token" },
+      });
+      if (linkIntoOpen && open) linkedIds.add(info.vault_id);
+      else {
+        open = info.path;
+        lastPath = open;
+        linkedIds.clear();
+      }
+      return delay(sessionInfo());
     },
-    revokeMemberInvite: async () => ({ tokens: [], invites: [] }),
-    revokeMemberToken: async () => ({ tokens: [], invites: [] }),
+    listSharing: async () => delay({ tokens: sharingTokens.filter((t) => !t.revoked_at), invites: sharingInvites.filter((i) => !i.revoked_at) }),
+    mintMemberInvite: async (label) => {
+      if (!screenshot) throw "Member invites need the desktop or iPhone app.";
+      const inv = {
+        id: crypto.randomUUID(),
+        label: label || "Alex Demo",
+        created_at: Date.now(),
+        expires_at: Date.now() + 86400000,
+        redeemed_at: null,
+        revoked_at: null,
+      };
+      sharingInvites.push(inv);
+      return delay({ invite_id: inv.id, code: "rvault-join:v1:demo-invite-not-real", label: inv.label, expires_at: inv.expires_at });
+    },
+    revokeMemberInvite: async (inviteId) => {
+      const inv = sharingInvites.find((i) => i.id === inviteId);
+      if (inv) inv.revoked_at = Date.now();
+      return delay({ tokens: sharingTokens.filter((t) => !t.revoked_at), invites: sharingInvites.filter((i) => !i.revoked_at) });
+    },
+    revokeMemberToken: async (tokenId) => {
+      const tok = sharingTokens.find((t) => t.id === tokenId);
+      if (tok) tok.revoked_at = Date.now();
+      return delay({ tokens: sharingTokens.filter((t) => !t.revoked_at), invites: sharingInvites.filter((i) => !i.revoked_at) });
+    },
     wipeSharedVault: async () => {
-      throw "Wiping a shared vault needs the desktop or iPhone app.";
+      if (!screenshot) throw "Wiping a shared vault needs the desktop or iPhone app.";
+      const v = cur();
+      vaults.delete(v.info.path);
+      open = null;
     },
-    exportContacts: async () => {
-      throw "Export needs the desktop app (this is the browser preview).";
+    exportContacts: async (format, suggestedName) => {
+      if (!screenshot) throw "Export needs the desktop app (this is the browser preview).";
+      return delay(`/Users/demo/Documents/${suggestedName || `Home.${format === "vcard" ? "vcf" : format}`}`);
     },
     scanSetupQr: async () => {
-      throw "Scanning needs the iPhone app — paste the setup code instead.";
+      if (!screenshot || !iphone) throw "Scanning needs the iPhone app — paste the setup code instead.";
+      return "rcontact://pair?url=https%3A%2F%2Fsync.example.com&vault=11111111-2222-4333-8444-555555555555&name=Home&token=demo-not-a-real-token";
     },
     cancelScan: async () => {},
-    voiceSearchAvailable: async () => ({ available: false, reason: "Voice search needs the iPhone app." }),
+    voiceSearchAvailable: async () =>
+      screenshot && iphone ? { available: true } : { available: false, reason: "Voice search needs the iPhone app." },
     voiceSearchStart: async () => {
       throw "Voice search needs the iPhone app.";
     },

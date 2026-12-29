@@ -1,0 +1,7 @@
+img { max-width: 100%; height: auto; }
+.pair { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 16px; }
+.pair figure { margin: 0; flex: 1 1 280px; }
+.pair figcaption { font-weight: 700; margin-bottom: 6px; }
+details { margin: 16px 0; padding: 8px 12px; border: 1px solid #d0d0d0; border-radius: 8px; }
+details summary { cursor: pointer; font-weight: 700; }
+.done { margin-top: 20px; }
