@@ -4,7 +4,7 @@
 
 rContact imports METZ Phones Pro v8.00 `.MDB` files. The import runs on your computer, never changes your original file, and needs no extra software. Close METZ Phones Pro first.
 
-1. On the unlock screen, click **Import a .MDB database…**, or, with a vault open, **Settings → Backup & Import → Import .MDB database…**.
+1. On the unlock screen, click **Import a .MDB database…**, or, with a vault open, **Settings → Backup & Import → Import .MDB database…**. On iPhone and iPad the Settings tab is labelled **Backup**, and import is not available.
 2. Choose your `.MDB` file, name the new vault and choose a master password.
 3. rContact shows a summary of what was imported. Each `.MDB` becomes its own vault.
 

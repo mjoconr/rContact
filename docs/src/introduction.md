@@ -13,7 +13,7 @@ It started as a modern replacement for METZ Phones Pro, the classic Windows cont
 - Store phone numbers, addresses, emails, web sites, dates, notes and custom fields.
 - Keep website logins with each contact, generate strong passwords, and show 2FA codes.
 - Import an old METZ Phones Pro database (desktop).
-- Sync your devices through your own [rVaultSync](https://mjoconr.github.io/rVaultSync/) server, if you want to.
+- Sync your devices through your own [rVaultSync](https://github.com/mjoconr/rVaultSync) server, if you want to. The server can use your own domain or rVaultSync's optional OpenTunnel reverse tunnel. See [Syncing between devices](sync.md).
 
 > **There is no password recovery.** If you forget a vault's master password, nobody can recover its contents, including you and the author. Write it down and keep it somewhere safe. The [Emergency Sheet](import-backup.md#emergency-sheet) gives you a page to do that on.
 

@@ -4,7 +4,7 @@ rContact is local-first and collects no telemetry, analytics or crash reports. T
 
 The only network connections it makes are started or configured by you:
 
-- **Self-hosted sync**, only if you set up a sync server. Only encrypted data and minimal sync details go to *your own* server.
+- **Self-hosted sync**, only if you set up a sync server. Only encrypted data and minimal sync details go to *your own* [rVaultSync](https://github.com/mjoconr/rVaultSync) server.
 - **Desktop update checks** from GitHub Releases.
 - **Address lookup**, only when you press **Look up** and then **Search** in an address. Only the text in the search bar is sent to OpenStreetMap's Nominatim service. Nothing is sent while you type. You can hide it in **Settings → General → Address lookup**.
 

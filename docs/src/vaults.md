@@ -1,6 +1,8 @@
 # Vaults: creating, opening and locking
 
-A **vault** is one encrypted phone book. You can have several, for example Home and Office, and each has its own master password. Only one vault is open (unlocked) at a time.
+A **vault** is one encrypted phone book. You can have several, for example Home and Office, and each has its own master password. Only one vault is open (unlocked) at a time. That is lock-on-switch: picking another vault locks the one that is open, including any shared vaults linked to it.
+
+With a vault open, **Settings** has the tabs **General**, **Sync**, **Shared**, **Security**, **Backup & Import** (**Backup** on iPhone and iPad), **Vaults**, and **About**.
 
 ## The unlock screen
 
@@ -33,11 +35,11 @@ The vault menu in the top bar lists your vaults (the open one is ticked), then:
 - **📂 Open Existing Vault…** (desktop only) adds a `.vault` file from anywhere on your computer, such as a backup or a vault on another drive, and switches to it.
 - **Manage Vaults…** opens the vault list described below.
 
-Picking another vault **locks** the current vault and takes you to the unlock screen with the vault you picked already selected. Enter its master password to open it.
+Picking another vault **locks** the current vault and takes you to the unlock screen with the vault you picked already selected. Enter its master password to open it. Linked shared vaults lock with the vault you left, and the newly opened vault unlocks its own linked vaults. Each vault keeps its own [sync](sync.md) settings, so only the vault that is open (and the shared vaults linked to it) syncs.
 
 ## Managing vaults
 
-**Manage Vaults** is in the vault menu, on the unlock screen (**Manage vaults…**) and in **Settings → Vaults**. For each vault it shows the name and when it was last opened on this device. On a computer it also shows where the file is. On iPhone, iPad and Android the vaults stay in the app's private storage, so those file paths are not shown. Each vault has these buttons:
+**Manage Vaults** is in the vault menu, on the unlock screen (**Manage vaults…**) and in **Settings → Vaults** (heading **Vaults on this device**). For each vault it shows the name and when it was last opened on this device. On a computer it also shows where the file is. On iPhone, iPad and Android the vaults stay in the app's private storage, so those file paths are not shown. Each vault has these buttons:
 
 - **Switch** (or **Select** on the unlock screen) opens that vault.
 - **Rename** changes the name. Renaming the **open** vault changes the vault's own name, and the new name syncs to your other devices. Renaming any other vault only changes the name shown on this device.
@@ -60,8 +62,8 @@ If the owner revokes a member, or wipes the shared vault, rContact deletes that 
 If several people share a vault, for example a **Company Vault**, you can **link** it to the vault you have open. Its contacts then appear in your contact list, mixed in with your own, and each shared contact shows a small badge with the linked vault's name.
 
 1. Open your own vault.
-2. Open **Settings → Shared** (or **Manage Vaults**).
-3. Under **Linked shared vaults**, pick the other vault and type **that vault's** master password once.
+2. Open **Settings → Shared** (or **Manage Vaults**). Linking is not on **Settings → Vaults**.
+3. Under **Linked shared vaults**, use **Link a vault already on this device** (in Manage Vaults the list is labelled **Link a vault**), pick the other vault, and type **That vault's master password** once.
 4. Press **Link vault**.
 
 rContact checks the password, then stores the linked vault's key **encrypted** inside your vault. Your vault's own key is never given to the linked vault. The link (which vault, its name, and the wrapped key) syncs with your vault, so your other devices pick it up too. Each device still needs the linked vault's file (or a synced copy of it) before those contacts can open.
@@ -70,7 +72,9 @@ A vault cannot be linked to itself, and rContact refuses a link that would make 
 
 **Unlink** stops showing the shared contacts in this list. Neither vault is deleted, and no contacts are removed.
 
-When you unlock your vault, linked vaults on this device unlock with it. If a linked vault is missing on this device, or its password no longer opens it, your vault still opens. A notice explains the problem and offers **Re-enter password** or **Unlink**. **Settings → Shared** shows one status per linked vault: **Unlocked**, **Needs re-unlock**, or **Missing on this device**. Locking or switching vaults locks the linked vaults as well.
+When you unlock your vault, linked vaults on this device unlock with it. If a linked vault is missing on this device, or its password no longer opens it, your vault still opens. A notice explains the problem and offers **Re-enter password** (when the password is needed) or **Unlink**. **Settings → Shared** shows one status per linked vault: **Unlocked**, **Needs re-unlock**, or **Missing on this device**. On a card that is not unlocked, **Re-enter password…** asks for that vault's master password, then **Unlock linked vault**. Locking or switching vaults locks the linked vaults as well.
+
+Walkthroughs for creating a shared vault, inviting someone, and joining with an invite are in [Syncing between devices](sync.md#settings--shared).
 
 ## Locking
 

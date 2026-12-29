@@ -10,7 +10,7 @@ rContact selects the vault you opened last. If that vault was removed or moved, 
 
 ## A linked vault's contacts are missing
 
-Your vault still opens. If the shared vault is not on this device yet, add it (sync it, or open its file), then unlock again. If its master password changed, use **Re-enter password** on the notice or on **Settings → Shared**, or **Unlink** if you no longer want it in this list. See [Linking a shared vault](vaults.md#linking-a-shared-vault).
+Your vault still opens. If the shared vault is not on this device yet, add it (sync it, or open its file), then unlock again. **Settings → Shared** shows **Missing on this device** or **Needs re-unlock**. If its master password changed, use **Re-enter password** on the notice above the list, or **Re-enter password…** on the card, or **Unlink** if you no longer want it in this list. See [Linking a shared vault](vaults.md#linking-a-shared-vault).
 
 ## Quick search doesn't jump while I type
 
@@ -38,11 +38,19 @@ If the owner revoked your access or wiped the shared vault, rContact deletes the
 
 ## Sync says "Offline — will retry"
 
-The device can't reach the sync server. Check your internet or network connection and the server address in **Settings → Sync**. rContact tries again by itself. The server must use HTTPS, except on localhost, your local network or Tailscale.
+The device can't reach the sync server, or the last background sync failed. Check your internet or network connection and the **Sync server address** in **Settings → Sync**. If the server is published with OpenTunnel, use the tunnel's `https://` URL. rContact tries again by itself. The server must use HTTPS, except on localhost, your local network or Tailscale. A tap on **Sync** shows **Sync failed** and the error.
+
+## Sync says the server rejected the sync token
+
+The token in **Settings → Sync** is wrong, for another vault, or no longer valid. Paste the token for this Vault ID again and press **Save Sync Settings**. A wrong token does not delete the vault. See [Troubleshooting](sync.md#troubleshooting).
+
+## A contact is tagged "conflict copy"
+
+The same field was edited on two devices while they were apart. The newer edit stayed on the original contact, and the other version was kept as a **conflict copy**. Compare the two, keep what you want, and delete the extra copy. See [Conflicts](sync.md#conflicts).
 
 ## Sync fails after I changed the master password
 
-Changing the master password on one device does not yet update other devices. They keep using the old password until the vault is joined again on them.
+Changing the master password on one device does not yet update other devices. They keep using the old password until the vault is joined again on them. A linked shared vault may show **Needs re-unlock** until you enter its new password.
 
 ## Windows shows "unknown publisher"
 
