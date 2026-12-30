@@ -18,4 +18,13 @@ ignore = [
     # publish releases that depend on zbus 6.9 or later, then remove this entry.
     # Checked 28 Dec 2026.
     "RUSTSEC-2026-0724",
+    # RUSTSEC-2026-0740 and RUSTSEC-2026-0741: zbus and zvariant denial of
+    # service / panic on untrusted D-Bus data. The copies this app builds on
+    # Linux are now zbus 5.19.2 and zvariant 5.15.2. Cargo.lock still has
+    # zbus 4.4.0 and zvariant 4.2.0 from secret-service 4.0.0, an optional
+    # keyring dependency this app does not enable, and those 4.x lines have
+    # no patched release. Temporary, until that lockfile copy can move.
+    # Checked 30 Dec 2026.
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
