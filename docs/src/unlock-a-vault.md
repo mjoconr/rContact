@@ -17,16 +17,27 @@ You get your contacts on screen.
 
 2. Type the **Master password**.
 
+<div class="pair">
+<figure>
+<figcaption>Mac</figcaption>
+<img src="unlock-a-vault-2-mac.png" alt="Mac lock screen with the Master password field marked">
+</figure>
+<figure>
+<figcaption>iPhone</figcaption>
+<img src="unlock-a-vault-2-iphone.png" alt="iPhone lock screen with the Master password field marked">
+</figure>
+</div>
+
 3. Press **Unlock**.
 
 <div class="pair">
 <figure>
 <figcaption>Mac</figcaption>
-<img src="unlock-a-vault-2-mac.png" alt="Mac lock screen with the Unlock button marked">
+<img src="unlock-a-vault-3-mac.png" alt="Mac lock screen with the Unlock button marked">
 </figure>
 <figure>
 <figcaption>iPhone</figcaption>
-<img src="unlock-a-vault-2-iphone.png" alt="iPhone lock screen with the Unlock button marked">
+<img src="unlock-a-vault-3-iphone.png" alt="iPhone lock screen with the Unlock button marked">
 </figure>
 </div>
 

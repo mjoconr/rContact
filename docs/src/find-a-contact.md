@@ -17,7 +17,7 @@ You get the person you want on screen.
 
 2. Type a name, phone, or note word.
 
-<img src="find-a-contact-2-mac.png" alt="Contact list filtered to Maya after typing in search">
+<img src="find-a-contact-2-mac.png" alt="Contact list filtered to Hale after typing in search">
 
 3. Or tap a letter in the A–Z strip.
 
@@ -34,7 +34,7 @@ You get the person you want on screen.
 </figure>
 <figure>
 <figcaption>iPhone</figcaption>
-<img src="find-a-contact-done-iphone.png" alt="iPhone contact list filtered by the search Maya">
+<img src="find-a-contact-done-iphone.png" alt="iPhone contact list filtered by the search Hale">
 </figure>
 </div>
 

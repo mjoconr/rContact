@@ -6,13 +6,21 @@ You keep a website username and password on a contact.
 
 <img src="save-a-login-1-mac.png" alt="Logins tab marked on a contact">
 
-2. Press **Show** or **Copy Password** when you need the password.
+2. Press **Show** to see the password.
 
-<img src="save-a-login-2-mac.png" alt="Login card with Show and Copy Password marked">
+<img src="save-a-login-2-mac.png" alt="Login card with Show marked">
 
-3. Press **+ Add Login** to add another login, then **Save**.
+3. Press **Copy Password** to copy it.
 
-<img src="save-a-login-3-mac.png" alt="Logins tab with + Add Login marked">
+<img src="save-a-login-3-mac.png" alt="Login card with Copy Password marked">
+
+4. Press **+ Add Login** to add another login.
+
+<img src="save-a-login-4-mac.png" alt="Logins tab with + Add Login marked">
+
+5. Press **Save**.
+
+<img src="save-a-login-5-mac.png" alt="Action bar with Save marked">
 
 <div class="done">
 

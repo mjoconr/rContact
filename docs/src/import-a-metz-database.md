@@ -6,9 +6,21 @@ You get a new vault from an old METZ Phones Pro file. Desktop only.
 
 <img src="import-a-metz-database-1-mac.png" alt="Lock screen with Import a .MDB database marked">
 
-2. Press **Browse…**, name the vault, type the password twice, then press **Import**.
+2. Press **Browse…**.
 
-<img src="import-a-metz-database-2-mac.png" alt="Import METZ dialog filled with a demo database path">
+<img src="import-a-metz-database-2-mac.png" alt="Import dialog with Browse marked">
+
+3. Type a **Vault name**.
+
+<img src="import-a-metz-database-3-mac.png" alt="Import dialog with a demo vault name">
+
+4. Type the **Master password** twice.
+
+<img src="import-a-metz-database-4-mac.png" alt="Import dialog with the master password typed twice">
+
+5. Press **Import**.
+
+<img src="import-a-metz-database-5-mac.png" alt="Import dialog with Import marked">
 
 <div class="done">
 

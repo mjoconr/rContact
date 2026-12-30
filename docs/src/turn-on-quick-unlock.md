@@ -15,9 +15,13 @@ You open this vault next time without typing the master password.
 </figure>
 </div>
 
-2. Type **Master password (to turn this on)**, then press **Turn Touch ID / Apple Watch Unlock On**. On iPhone the button is **Turn Face ID / Passcode Unlock On**.
+2. Type **Master password (to turn this on)**.
 
-<img src="turn-on-quick-unlock-2-mac.png" alt="Security tab with the Turn On button marked">
+<img src="turn-on-quick-unlock-2-mac.png" alt="Security tab with the master password typed">
+
+3. Press **Turn Touch ID / Apple Watch Unlock On**.
+
+<img src="turn-on-quick-unlock-3-mac.png" alt="Security tab with the Turn On button marked">
 
 <div class="done">
 
@@ -36,6 +40,6 @@ You open this vault next time without typing the master password.
 <details>
 <summary>More detail</summary>
 
-The master password still works. Changing it turns Quick Unlock and the PIN off.
+On iPhone the button is **Turn Face ID / Passcode Unlock On**. The master password still works. Changing it turns Quick Unlock and the PIN off.
 
 </details>

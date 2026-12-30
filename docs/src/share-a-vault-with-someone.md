@@ -12,13 +12,15 @@ The other person becomes a **member**. You stay the **owner**.
 
 <img src="share-a-vault-with-someone-2-mac.png" alt="Sharing and Members with Mint member invite marked">
 
-3. Press **Copy invite code** and send it privately.
+3. Press **Copy invite code**.
+
+<img src="share-a-vault-with-someone-3-mac.png" alt="Minted demo invite code with Copy invite code marked">
 
 <div class="done">
 
 **Done.** The one-time invite code is on screen.
 
-<img src="share-a-vault-with-someone-done-mac.png" alt="Minted demo invite code with Copy invite code marked">
+<img src="share-a-vault-with-someone-done-mac.png" alt="Shared settings showing the demo invite code">
 
 </div>
 
@@ -31,7 +33,9 @@ The other person becomes a **member**. You stay the **owner**.
 <details>
 <summary>More detail</summary>
 
-To create a new shared vault, save a **Creator token** from the server admin, then press **Create Shared Vault**. The other person uses **Join with Invite** or **Join a shared vault with an invite…**.
+Send the copied code privately. To create a new shared vault, save a **Creator token** from the server admin, then press **Create Shared Vault**.
+
+The other person uses **Join with Invite** or **Join a shared vault with an invite…**.
 
 Server setup: [rVaultSync manual](https://mjoconr.github.io/rVaultSync/).
 

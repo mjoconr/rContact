@@ -6,22 +6,30 @@ You get a new empty vault with its own master password.
 
 <img src="create-a-new-vault-1-mac.png" alt="Lock screen with the + New Vault button marked">
 
-2. Type a **Vault name**, then press **Next**.
+2. Type a **Vault name**.
 
 <div class="pair">
 <figure>
 <figcaption>Mac</figcaption>
-<img src="create-a-new-vault-2-mac.png" alt="New Vault dialog on Mac with the name field and Next marked">
+<img src="create-a-new-vault-2-mac.png" alt="New Vault dialog on Mac with the Vault name field marked">
 </figure>
 <figure>
 <figcaption>iPhone</figcaption>
-<img src="create-a-new-vault-2-iphone.png" alt="New Vault dialog on iPhone with Next marked">
+<img src="create-a-new-vault-2-iphone.png" alt="New Vault dialog on iPhone with the name filled in">
 </figure>
 </div>
 
-3. Type the **Master password** twice, then press **Create Vault**.
+3. Press **Next**.
 
-<img src="create-a-new-vault-3-mac.png" alt="New Vault dialog with Create Vault marked">
+<img src="create-a-new-vault-3-mac.png" alt="New Vault dialog with Next marked">
+
+4. Type the **Master password** twice.
+
+<img src="create-a-new-vault-4-mac.png" alt="New Vault dialog with the master password typed twice">
+
+5. Press **Create Vault**.
+
+<img src="create-a-new-vault-5-mac.png" alt="New Vault dialog with Create Vault marked">
 
 <div class="done">
 

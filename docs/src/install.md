@@ -6,25 +6,27 @@ You get rContact on your phone or computer.
 
 1. Open the App Store and search for **rContact**.
 
-The iPhone lock screen looks like this after install:
-
 <img src="install-rcontact-1-iphone.png" alt="rContact lock screen on iPhone after install">
 
 ## Mac, Windows, and Linux
 
 1. Open the [Releases page](https://github.com/mjoconr/rContact/releases/latest).
-2. Download the installer for your computer.
-3. Open the installer and follow the prompts.
-
-On Mac the lock screen shows the version:
 
 <img src="install-rcontact-done-mac.png" alt="rContact lock screen on Mac showing version 1.0.11">
+
+2. Download the installer for your computer.
+
+<img src="install-rcontact-1-mac.png" alt="Settings About tab showing rContact version 1.0.11">
+
+3. Open the installer and follow the prompts.
+
+<img src="install-rcontact-done-mac.png" alt="rContact lock screen after a desktop install">
 
 <div class="done">
 
 **Done.** rContact opens on the lock screen.
 
-<img src="install-rcontact-1-mac.png" alt="Settings About tab showing rContact version 1.0.11">
+<img src="install-rcontact-done-mac.png" alt="rContact lock screen on Mac showing version 1.0.11">
 
 </div>
 
@@ -39,6 +41,6 @@ On Mac the lock screen shows the version:
 
 Windows: `rContact_x.y.z_x64-setup.exe`. Mac Apple Silicon: `rContact_x.y.z_aarch64.dmg`. Mac Intel: `rContact_x.y.z_x64.dmg`. Linux: `.AppImage`, `.deb`, or `.rpm`.
 
-On a computer, closing the window hides rContact. The app keeps running. Quit from the tray or **Quit rContact**.
+On a computer, closing the window hides rContact. Quit from the tray or **Quit rContact**.
 
 </details>

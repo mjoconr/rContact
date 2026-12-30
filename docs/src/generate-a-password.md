@@ -2,13 +2,17 @@
 
 You get a new strong password in the login.
 
-1. Press **Generate Password**. Use **Options** to change the rules.
+1. Press **Generate Password**.
 
-<img src="generate-a-password-1-mac.png" alt="Login card with Generate Password and Options marked">
+<img src="generate-a-password-1-mac.png" alt="Login card with Generate Password marked">
 
-2. In **Options**, pick **Random** or **Passphrase**.
+2. Press **Options** to change the rules.
 
-<img src="generate-a-password-2-mac.png" alt="Password Options panel on the Logins tab">
+<img src="generate-a-password-2-mac.png" alt="Login card with Options marked">
+
+3. Pick **Random** or **Passphrase**.
+
+<img src="generate-a-password-3-mac.png" alt="Password Options panel on the Logins tab">
 
 <div class="done">
 

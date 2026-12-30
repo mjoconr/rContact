@@ -17,4 +17,4 @@ node docs/screenshots/capture.mjs
 
 The script starts Vite if needed, drives the UI, draws the red marks, and writes PNGs next to the manual pages in `docs/src/`.
 
-Mac shots use a 1400×900 light window. iPhone shots use a 390×844 viewport at 3×, then crop. No fake Mac or iPhone window chrome is added.
+Mac shots use a 1400×900 light window and stay 1200–1600 px wide. iPhone shots use a 390×844 viewport at 3×, then crop. No fake Mac or iPhone window chrome is added.

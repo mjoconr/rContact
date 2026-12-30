@@ -4,7 +4,7 @@ Short fixes for common problems.
 
 ## I forgot the master password
 
-There is no recovery. A backup uses the same password. Keep it on the [recovery sheet](print-a-recovery-sheet.md).
+There is no recovery. Keep the password on the [recovery sheet](print-a-recovery-sheet.md).
 
 ## The list looks unsorted
 

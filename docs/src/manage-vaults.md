@@ -4,15 +4,17 @@ You can switch, rename, or hide a vault on this device.
 
 1. Open **Settings**, then the **Vaults** tab.
 
-<img src="manage-vaults-1-mac.png" alt="Settings Vaults tab listing demo vaults on this device">
+<img src="manage-vaults-1-mac.png" alt="Settings Vaults tab marked">
 
 2. Press **Switch**, **Rename**, or **Remove…** on a vault.
+
+<img src="manage-vaults-2-mac.png" alt="Vaults on this device with Switch, Rename, and Remove marked">
 
 <div class="done">
 
 **Done.** The vault list shows the change.
 
-<img src="manage-vaults-1-mac.png" alt="Vaults on this device with Switch, Rename, and Remove buttons">
+<img src="manage-vaults-1-mac.png" alt="Vaults on this device listing demo vaults">
 
 </div>
 

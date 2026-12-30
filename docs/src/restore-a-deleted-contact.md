@@ -4,9 +4,11 @@ You put a deleted contact back in the list.
 
 1. Press **Recently Deleted**.
 
+<img src="restore-a-deleted-contact-1-mac.png" alt="Status bar with Recently Deleted marked">
+
 2. Press **Restore** on the contact.
 
-<img src="restore-a-deleted-contact-1-mac.png" alt="Recently Deleted dialog with Restore marked">
+<img src="restore-a-deleted-contact-2-mac.png" alt="Recently Deleted dialog with Restore marked">
 
 <div class="done">
 

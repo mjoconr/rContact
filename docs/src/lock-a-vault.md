@@ -6,7 +6,9 @@ You hide the contacts until the master password is typed again.
 
 <img src="lock-a-vault-1-mac.png" alt="Mac toolbar with Lock Vault marked and a zoomed inset">
 
-On iPhone the lock button is the padlock in the top bar.
+2. On iPhone, tap the padlock.
+
+<img src="lock-a-vault-1-iphone.png" alt="iPhone top bar with the padlock marked">
 
 <div class="done">
 

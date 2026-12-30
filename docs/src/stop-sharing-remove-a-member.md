@@ -4,11 +4,15 @@ You cut off one member. Their device loses the shared vault.
 
 1. Open **Settings → Shared**, then **Members**.
 
+<img src="stop-sharing-remove-a-member-1-mac.png" alt="Shared settings with Members marked">
+
 2. Press **Revoke** next to the member.
 
-<img src="stop-sharing-remove-a-member-1-mac.png" alt="Member list with Revoke marked next to Alex Demo">
+<img src="stop-sharing-remove-a-member-2-mac.png" alt="Member list with Revoke marked next to Alex Demo">
 
 3. Confirm the revoke.
+
+<img src="stop-sharing-remove-a-member-3-mac.png" alt="Member list after confirming revoke">
 
 <div class="done">
 

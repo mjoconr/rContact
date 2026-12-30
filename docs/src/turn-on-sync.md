@@ -1,27 +1,26 @@
 # Turn on sync (optional)
 
-You connect this vault to your sync server. The vault then syncs.
-
-Ask the server admin for an invite code. Server setup is in the [rVaultSync manual](https://mjoconr.github.io/rVaultSync/).
+You connect this vault to your sync server, and the vault syncs.
 
 1. Open **Settings**, then **Sync**.
 
 <img src="turn-on-sync-1-mac.png" alt="Settings Sync tab marked">
 
-2. Paste the **Invite code**, type **Master password (to connect this vault)**, then press **Connect & Sync**.
+2. Paste the **Invite code**.
 
-<div class="pair">
-<figure>
-<figcaption>Mac</figcaption>
-<img src="turn-on-sync-2-mac.png" alt="Use an Invite Code card with Connect and Sync marked">
-</figure>
-<figure>
-<figcaption>iPhone</figcaption>
+<img src="turn-on-sync-2-mac.png" alt="Invite code field filled with a demo invite">
+
+3. Type **Master password (to connect this vault)**.
+
+<img src="turn-on-sync-3-mac.png" alt="Invite card with the master password typed">
+
+4. Press **Connect & Sync**.
+
+<img src="turn-on-sync-4-mac.png" alt="Invite card with Connect and Sync marked">
+
+5. On iPhone, you can tap **Scan QR**.
+
 <img src="turn-on-sync-2-iphone.png" alt="iPhone invite card with Scan QR marked">
-</figure>
-</div>
-
-On iPhone you can also tap **Scan QR**.
 
 <div class="done">
 
@@ -40,7 +39,9 @@ On iPhone you can also tap **Scan QR**.
 <details>
 <summary>More detail</summary>
 
-The invite code is a shared **invite code**. It holds the sync server address and a token, never the master password. Demo server: `https://sync.example.com`.
+Ask the server admin for an invite code. Server setup is in the [rVaultSync manual](https://mjoconr.github.io/rVaultSync/).
+
+The invite code holds the sync server address and a token, never the master password. Demo server: `https://sync.example.com`.
 
 You can also type **Sync server address** and **Sync token**, then press **Save Sync Settings**.
 

@@ -4,15 +4,17 @@ You get the newest desktop version.
 
 1. Open **Settings → About**.
 
+<img src="update-rcontact-1-mac.png" alt="Settings About tab marked">
+
 2. Press **Check for Updates**.
 
-<img src="update-rcontact-1-mac.png" alt="About tab with Check for Updates marked">
+<img src="update-rcontact-2-mac.png" alt="About tab with Check for Updates marked">
 
 <div class="done">
 
 **Done.** rContact says if you are up to date, or offers **Update & Restart**.
 
-<img src="update-rcontact-1-mac.png" alt="About and updates pane on Mac">
+<img src="update-rcontact-done-mac.png" alt="About tab after checking for updates">
 
 </div>
 

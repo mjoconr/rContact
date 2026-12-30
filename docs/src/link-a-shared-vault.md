@@ -6,9 +6,17 @@ You see shared contacts in your own vault list.
 
 <img src="link-a-shared-vault-1-mac.png" alt="Shared settings with linked vault controls">
 
-2. Pick the other vault, type **That vault's master password**, then press **Link vault**.
+2. Pick the other vault.
 
-<img src="link-a-shared-vault-2-mac.png" alt="Link vault button marked on Shared settings">
+<img src="link-a-shared-vault-2-mac.png" alt="Shared settings with the vault list marked">
+
+3. Type **That vault's master password**.
+
+<img src="link-a-shared-vault-3-mac.png" alt="Shared settings with the other vault password typed">
+
+4. Press **Link vault**.
+
+<img src="link-a-shared-vault-4-mac.png" alt="Link vault button marked on Shared settings">
 
 <div class="done">
 

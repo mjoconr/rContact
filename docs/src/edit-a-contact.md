@@ -2,7 +2,7 @@
 
 You change a saved contact.
 
-1. Open the contact. On iPhone, tap the name, then use **‹ Back** to return.
+1. Open the contact. On iPhone, tap the name.
 
 <div class="pair">
 <figure>
@@ -39,6 +39,6 @@ You change a saved contact.
 <details>
 <summary>More detail</summary>
 
-Tabs: **Overview**, **Record**, **Logins**, **Address**, **Phone**, **Email**, **Notes**.
+Tabs: **Overview**, **Record**, **Logins**, **Address**, **Phone**, **Email**, **Notes**. On iPhone, **‹ Back** returns to the list.
 
 </details>
