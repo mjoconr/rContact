@@ -200,7 +200,7 @@ async function shot(page, file, opts = {}) {
   }
   await clearMarks(page);
 
-  if (inset && boxes[0] && boxes[0].width < 220) {
+  if (inset && boxes[0] && (boxes[0].width < 220 || boxes[0].zoom)) {
     png = await addInset(page, png, boxes[0], dpr, usedClip, pad);
   }
 
@@ -389,6 +389,27 @@ async function captureAll(browser) {
     await page.locator("nav.alpha").getByText("C", { exact: true }).click();
     await sleep(200);
     await shot(page, "find-a-contact-done-mac.png", { full: true });
+    await page.locator("nav.alpha").getByText("All", { exact: true }).click();
+    await sleep(200);
+    await page.locator('td[data-col="company"]').first().click();
+    await page.locator("#contact-table").focus();
+    await shot(page, "find-a-contact-4-mac.png", {
+      full: true,
+      marks: ["table.contacts tr.selected"],
+    });
+    await page.keyboard.type("ha");
+    await page.locator(".jump-pill.show").waitFor();
+    await shot(page, "find-a-contact-5-mac.png", {
+      full: true,
+      marks: [{ sel: ".jump-pill.show", zoom: true }],
+      inset: true,
+    });
+    await page.keyboard.press("Enter");
+    await sleep(200);
+    await shot(page, "find-a-contact-6-mac.png", {
+      full: true,
+      marks: ["table.contacts tr.selected"],
+    });
     await context.close();
   }
 

@@ -23,6 +23,24 @@ You get the person you want on screen.
 
 <img src="find-a-contact-3-mac.png" alt="A-Z strip with the letter C marked">
 
+## Jump on Mac and Windows
+
+4. Click a row in the list.
+
+<img src="find-a-contact-4-mac.png" alt="Desktop contact list with one row selected">
+
+5. Type the first letters.
+
+<img src="find-a-contact-5-mac.png" alt="White quick-search pill showing the typed letters">
+
+6. Press **Enter** to jump.
+
+<img src="find-a-contact-6-mac.png" alt="Desktop list after jumping to the matching contact">
+
+The list stays full. The pill shows what you typed.
+
+The list is sorted by company, then last name.
+
 <div class="done">
 
 **Done.** The list shows the matching contacts.
@@ -49,6 +67,6 @@ You get the person you want on screen.
 <details>
 <summary>More detail</summary>
 
-The list is sorted by company, then last name. On Mac, click a row, type letters, then press **Enter** to jump.
+The search box filters the list. The jump keys do not.
 
 </details>
