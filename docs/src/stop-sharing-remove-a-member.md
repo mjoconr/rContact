@@ -10,15 +10,15 @@ You cut off one member. Their device loses the shared vault.
 
 <img src="stop-sharing-remove-a-member-2-mac.png" alt="Member list with Revoke marked next to Alex Demo">
 
-3. Confirm the revoke.
+3. Confirm the revoke question.
 
-<img src="stop-sharing-remove-a-member-3-mac.png" alt="Member list after confirming revoke">
+<img src="stop-sharing-remove-a-member-3-mac.png" alt="Member tokens after Alex Demo was removed">
 
 <div class="done">
 
 **Done.** That member is gone from the list.
 
-<img src="stop-sharing-remove-a-member-done-mac.png" alt="Member list after revoking the demo member">
+<img src="stop-sharing-remove-a-member-done-mac.png" alt="Member tokens showing only this device after the revoke">
 
 </div>
 

@@ -2,22 +2,17 @@
 
 You move a contact to Recently Deleted for 30 days.
 
-1. Open the contact, then press **Delete**. On iPhone, open **⋯**, then **Delete contact**.
+1. Open the contact, then press **Delete**.
 
-<div class="pair">
-<figure>
-<figcaption>Mac</figcaption>
 <img src="delete-a-contact-1-mac.png" alt="Mac action bar with Delete marked">
-</figure>
-<figure>
-<figcaption>iPhone</figcaption>
-<img src="delete-a-contact-1-iphone.png" alt="iPhone more menu with Delete contact marked">
-</figure>
-</div>
 
-2. Press **Move to Trash**.
+2. On iPhone, open **⋯**, then **Delete contact**.
 
-<img src="delete-a-contact-2-mac.png" alt="Confirm dialog asking to move the contact to Recently Deleted">
+<img src="delete-a-contact-2-iphone.png" alt="iPhone more menu with Delete contact marked">
+
+3. Press **Move to Trash**.
+
+<img src="delete-a-contact-3-mac.png" alt="Confirm dialog asking to move the contact to Recently Deleted">
 
 <div class="done">
 

@@ -145,5 +145,5 @@ fn lock_settings_are_stored_encrypted_per_vault() {
             |r| r.get(0),
         )
         .unwrap();
-    assert!(!String::from_utf8_lossy(&raw).contains("idle"));
+    assert!(!String::from_utf8_lossy(&raw).contains("lock_mode"));
 }

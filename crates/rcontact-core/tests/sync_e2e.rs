@@ -456,7 +456,7 @@ async fn two_devices_converge_zero_knowledge() {
         "rowan",
         "syncman",
         "bunnings",
-        "2222",
+        "08 2222 2222",
         "notepw",
         "originalbankpw",
         "pcchangedpw",

@@ -410,8 +410,8 @@ async function captureAll(browser) {
     await page.getByLabel("First").fill("Alex");
     await page.getByLabel("Last").fill("Demo");
     await page.getByLabel("Company").fill("Sample Studio");
-    await shot(page, "add-a-contact-2-mac.png", { clip: ".right-pane" });
-    await shot(page, "add-a-contact-3-mac.png", { marks: ['button:has-text("Save")'], clip: ".actionbar" });
+    await shot(page, "add-a-contact-3-mac.png", { clip: ".right-pane" });
+    await shot(page, "add-a-contact-4-mac.png", { marks: ['button:has-text("Save")'], clip: ".actionbar" });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await sleep(300);
     await shot(page, "add-a-contact-done-mac.png", { full: true });
@@ -421,9 +421,9 @@ async function captureAll(browser) {
   {
     const { context, page } = await openApp(browser, "iphone");
     await unlock(page);
-    await shot(page, "add-a-contact-1-iphone.png", { marks: ["button.fab"], full: true, inset: true });
+    await shot(page, "add-a-contact-2-iphone.png", { marks: ["button.fab"], full: true, inset: true });
     await page.locator("button.fab").click();
-    await shot(page, "add-a-contact-2-iphone.png", { full: true });
+    await shot(page, "add-a-contact-3-iphone.png", { full: true });
     await context.close();
   }
 
@@ -434,9 +434,9 @@ async function captureAll(browser) {
     await sleep(200);
     await shot(page, "edit-a-contact-1-mac.png", { clip: ".right-pane" });
     await page.getByRole("tab", { name: "Record" }).click();
-    await shot(page, "edit-a-contact-2-mac.png", { clip: ".right-pane", marks: ['[role=tab]:has-text("Record")'] });
+    await shot(page, "edit-a-contact-3-mac.png", { clip: ".right-pane", marks: ['[role=tab]:has-text("Record")'] });
     await page.getByLabel("Mobile").fill("555-0199");
-    await shot(page, "edit-a-contact-3-mac.png", { marks: ['button:has-text("Save")'], clip: ".actionbar" });
+    await shot(page, "edit-a-contact-4-mac.png", { marks: ['button:has-text("Save")'], clip: ".actionbar" });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await sleep(250);
     await shot(page, "edit-a-contact-done-mac.png", { clip: ".right-pane" });
@@ -448,7 +448,7 @@ async function captureAll(browser) {
     await unlock(page);
     await page.getByText("Chen, Maya").click();
     await sleep(200);
-    await shot(page, "edit-a-contact-1-iphone.png", { full: true, marks: ['button:has-text("Back")'] });
+    await shot(page, "edit-a-contact-2-iphone.png", { full: true, marks: ['button:has-text("Back")'] });
     await context.close();
   }
 
@@ -514,21 +514,24 @@ async function captureAll(browser) {
     await sleep(200);
     await shot(page, "save-a-login-done-mac.png", { clip: ".right-pane" });
     await shot(page, "generate-a-password-1-mac.png", {
-      clip: ".login-card",
-      marks: ['button:has-text("Generate Password")'],
+      clip: ".right-pane",
+      marks: ['[role=tab]:has-text("Logins")'],
     });
     await shot(page, "generate-a-password-2-mac.png", {
       clip: ".login-card",
-      marks: ['button:has-text("Options")'],
+      marks: ['button:has-text("Generate Password")'],
     });
-    await page.getByRole("button", { name: /Options/ }).first().click();
-    await shot(page, "generate-a-password-3-mac.png", { clip: ".right-pane" });
     await page.getByRole("button", { name: /Generate Password/ }).first().click();
     await sleep(150);
-    const replace = page.getByRole("button", { name: "Replace", exact: true });
-    if (await replace.count()) await replace.click();
-    await sleep(150);
-    await page.getByRole("button", { name: /Show/ }).first().click().catch(() => {});
+    await shot(page, "generate-a-password-3-mac.png", {
+      clip: "[role=alertdialog], .modal",
+      marks: ['button:has-text("Replace")'],
+    });
+    await page.getByRole("button", { name: "Replace", exact: true }).click();
+    await sleep(200);
+    await shot(page, "generate-a-password-4-mac.png", { marks: ['button:has-text("Save")'], clip: ".actionbar" });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await sleep(250);
     await shot(page, "generate-a-password-done-mac.png", { clip: ".login-card" });
     const secondLogin = page.locator(".login-card").nth(1);
     await secondLogin.scrollIntoViewIfNeeded();
@@ -552,7 +555,7 @@ async function captureAll(browser) {
     await page.getByText("Jordan").first().click();
     await shot(page, "delete-a-contact-1-mac.png", { marks: ['button:has-text("Delete")'], clip: ".actionbar" });
     await page.getByRole("button", { name: "Delete", exact: true }).click();
-    await shot(page, "delete-a-contact-2-mac.png", { clip: "[role=alertdialog], .modal" });
+    await shot(page, "delete-a-contact-3-mac.png", { clip: "[role=alertdialog], .modal" });
     await page.getByRole("button", { name: "Move to Trash" }).click();
     await sleep(250);
     await shot(page, "delete-a-contact-done-mac.png", { full: true });
@@ -579,7 +582,7 @@ async function captureAll(browser) {
       await page.locator(".actionbar-mobile button").last().click();
     });
     await sleep(200);
-    await shot(page, "delete-a-contact-1-iphone.png", { full: true, marks: ['button:has-text("Delete contact")'] });
+    await shot(page, "delete-a-contact-2-iphone.png", { full: true, marks: ['button:has-text("Delete contact")'] });
     await context.close();
   }
 
@@ -715,6 +718,9 @@ async function captureAll(browser) {
     page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "Revoke", exact: true }).click();
     await sleep(250);
+    await page.getByRole("heading", { name: "Member tokens" }).evaluate((el) => {
+      el.scrollIntoView({ block: "start" });
+    });
     await shot(page, "stop-sharing-remove-a-member-3-mac.png", { clip: ".modal" });
     await shot(page, "stop-sharing-remove-a-member-done-mac.png", { clip: ".modal" });
     await context.close();
@@ -782,10 +788,13 @@ async function captureAll(browser) {
       clip: ".modal",
       marks: ['[role=tab]:has-text("Backup & Import")'],
     });
-    await shot(page, "save-a-backup-2-mac.png", {
+    await shot(page, "save-a-backup-3-mac.png", {
       clip: ".modal",
       marks: ['button:has-text("Export Encrypted Backup")'],
     });
+    await page.getByRole("button", { name: /Export Encrypted Backup/ }).click();
+    await page.locator(".toast").waitFor();
+    await shot(page, "save-a-backup-done-mac.png", { full: true });
     await shot(page, "export-contacts-1-mac.png", {
       clip: ".modal",
       marks: ['[role=tab]:has-text("Backup & Import")'],
@@ -794,6 +803,9 @@ async function captureAll(browser) {
       clip: ".modal",
       marks: ['button:has-text("Export JSON")', 'button:has-text("Export CSV")', 'button:has-text("Export vCard")'],
     });
+    await page.getByRole("button", { name: "Export JSON" }).click();
+    await page.locator(".toast", { hasText: "Contacts exported" }).waitFor();
+    await shot(page, "export-contacts-done-mac.png", { full: true });
     await shot(page, "print-a-recovery-sheet-1-mac.png", {
       clip: ".modal",
       marks: ['button:has-text("Print Emergency Sheet")'],
@@ -814,11 +826,11 @@ async function captureAll(browser) {
     const { context, page } = await openApp(browser, "iphone");
     await unlock(page);
     await openSettings(page, "Backup");
-    await shot(page, "save-a-backup-1-iphone.png", {
+    await shot(page, "save-a-backup-2-iphone.png", {
       clip: ".modal",
       marks: ['[role=tab]:has-text("Backup")'],
     });
-    await shot(page, "save-a-backup-2-iphone.png", { clip: ".modal" });
+    await shot(page, "save-a-backup-more-iphone.png", { clip: ".modal" });
     await context.close();
   }
 

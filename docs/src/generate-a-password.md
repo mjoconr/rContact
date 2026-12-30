@@ -2,23 +2,27 @@
 
 You get a new strong password in the login.
 
-1. Press **Generate Password**.
+1. Open the **Logins** tab.
 
-<img src="generate-a-password-1-mac.png" alt="Login card with Generate Password marked">
+<img src="generate-a-password-1-mac.png" alt="Logins tab with Generate Password marked">
 
-2. Press **Options** to change the rules.
+2. Press **Generate Password**.
 
-<img src="generate-a-password-2-mac.png" alt="Login card with Options marked">
+<img src="generate-a-password-2-mac.png" alt="Login card with Generate Password marked">
 
-3. Pick **Random** or **Passphrase**.
+3. Press **Replace**.
 
-<img src="generate-a-password-3-mac.png" alt="Password Options panel on the Logins tab">
+<img src="generate-a-password-3-mac.png" alt="Replace password dialog with Replace marked">
+
+4. Press **Save**.
+
+<img src="generate-a-password-4-mac.png" alt="Save button marked after generating a password">
 
 <div class="done">
 
-**Done.** The new password is in the Password box. Press **Save**.
+**Done.** The new password is saved in the login.
 
-<img src="generate-a-password-done-mac.png" alt="Login card after generating a demo password">
+<img src="generate-a-password-done-mac.png" alt="Login card showing the new demo password">
 
 </div>
 
@@ -30,6 +34,6 @@ You get a new strong password in the login.
 <details>
 <summary>More detail</summary>
 
-**Random** can use upper case, lower case, numbers, and symbols. **Passphrase** uses easy words.
+**Options** lets you pick **Random** or **Passphrase**, then **Use Password**.
 
 </details>

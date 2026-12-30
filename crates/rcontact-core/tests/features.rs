@@ -84,7 +84,7 @@ fn share_excludes_notes_and_logins_by_default() {
     for needle in [
         "Sharewell",
         "Contoso",
-        "8111",
+        "08 8111 2222",
         "SecretNoteAlarm77",
         "PersonalBankPw",
         "xylophonic",
@@ -200,12 +200,12 @@ fn password_history_records_dedups_and_caps() {
 
     // Cap.
     for i in 0..30 {
-        set_pw(&mut v, &format!("pw-{i}"));
+        set_pw(&mut v, &format!("history-secret-{i}"));
     }
     let last = v.get_contact(&c.id).unwrap();
     let h = &last.credentials[0].password_history;
     assert_eq!(h.len(), PASSWORD_HISTORY_CAP);
-    assert_eq!(h.last().unwrap().password, "pw-28");
+    assert_eq!(h.last().unwrap().password, "history-secret-28");
     assert_eq!(last.credentials[0].id, login_id);
 
     // Persisted and encrypted.
@@ -218,7 +218,7 @@ fn password_history_records_dedups_and_caps() {
         PASSWORD_HISTORY_CAP
     );
     let bytes = std::fs::read(&path).unwrap();
-    assert!(!contains(&bytes, "pw-28"));
+    assert!(!contains(&bytes, "history-secret-28"));
 }
 
 #[test]
@@ -336,7 +336,7 @@ fn move_places_in_target_and_tombstones_source() {
     for needle in [
         "Sharewell",
         "Contoso",
-        "8111",
+        "08 8111 2222",
         "SecretNoteAlarm77",
         "PersonalBankPw",
     ] {

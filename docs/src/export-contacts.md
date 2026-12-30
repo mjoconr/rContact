@@ -12,9 +12,9 @@ You get a JSON, CSV, or vCard file of the contacts.
 
 <div class="done">
 
-**Done.** Keep the file private. It can include login passwords.
+**Done.** A message says the contacts were exported.
 
-<img src="export-contacts-2-mac.png" alt="Export buttons on the Backup and Import tab">
+<img src="export-contacts-done-mac.png" alt="Message that the contacts were exported">
 
 </div>
 

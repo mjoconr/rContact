@@ -2,35 +2,30 @@
 
 You get a new person in this vault.
 
-1. Press **New**. On iPhone, tap the **+** button.
+1. Press **New**.
 
-<div class="pair">
-<figure>
-<figcaption>Mac</figcaption>
 <img src="add-a-contact-1-mac.png" alt="Mac action bar with New marked">
-</figure>
-<figure>
-<figcaption>iPhone</figcaption>
-<img src="add-a-contact-1-iphone.png" alt="iPhone contact list with the + button marked">
-</figure>
-</div>
 
-2. Fill in the name and other fields.
+2. On iPhone, tap the **+** button.
+
+<img src="add-a-contact-2-iphone.png" alt="iPhone contact list with the + button marked">
+
+3. Fill in the name and other fields.
 
 <div class="pair">
 <figure>
 <figcaption>Mac</figcaption>
-<img src="add-a-contact-2-mac.png" alt="New contact form on Mac with demo name and company">
+<img src="add-a-contact-3-mac.png" alt="New contact form on Mac with demo name and company">
 </figure>
 <figure>
 <figcaption>iPhone</figcaption>
-<img src="add-a-contact-2-iphone.png" alt="New contact form on iPhone">
+<img src="add-a-contact-3-iphone.png" alt="New contact form on iPhone">
 </figure>
 </div>
 
-3. Press **Save**.
+4. Press **Save**.
 
-<img src="add-a-contact-3-mac.png" alt="Mac action bar with Save marked">
+<img src="add-a-contact-4-mac.png" alt="Mac action bar with Save marked">
 
 <div class="done">
 
