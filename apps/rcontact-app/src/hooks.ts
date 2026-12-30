@@ -4,8 +4,7 @@ import type { UpdateProgress } from "./types";
 
 /**
  * True when running inside the iPhone/Android app. Desktop-only features
- * (importing .MDB files, saving an encrypted backup through a file dialog,
- * auto-update) are hidden there.
+ * (importing .MDB files, auto-update) are hidden there.
  */
 export function useIsMobileApp(): boolean {
   const [mobileApp, setMobileApp] = useState(false);

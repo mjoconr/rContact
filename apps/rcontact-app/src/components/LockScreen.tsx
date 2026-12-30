@@ -156,6 +156,18 @@ export function LockScreen(props: {
       setErr(errorText(e));
     }
   };
+  const restoreBackup = async () => {
+    setErr("");
+    try {
+      const added = await backend.restoreBackup();
+      if (added) {
+        await loadVaults(added.path);
+        setDialog(null);
+      }
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
 
   const unlock = () => {
     if (!path) return;
@@ -323,21 +335,26 @@ export function LockScreen(props: {
             Join a shared vault with an invite…
           </button>
         </p>
-        {(vaults.length > 0 || !mobileApp) && (
-          <p className="import-link">
-            {!mobileApp && (
-              <button type="button" className="link muted-link" onClick={() => void addExisting()}>
-                Open an existing vault file…
-              </button>
-            )}
-            {!mobileApp && (known?.vaults.length ?? 0) > 0 && " · "}
-            {(known?.vaults.length ?? 0) > 0 && (
+        <p className="import-link">
+          {!mobileApp && (
+            <button type="button" className="link muted-link" onClick={() => void addExisting()}>
+              Open an existing vault file…
+            </button>
+          )}
+          {mobileApp && (
+            <button type="button" className="link muted-link" onClick={() => void restoreBackup()}>
+              Restore from backup file…
+            </button>
+          )}
+          {(known?.vaults.length ?? 0) > 0 && (
+            <>
+              {" · "}
               <button type="button" className="link muted-link" onClick={() => setDialog("manage")}>
                 Manage vaults…
               </button>
-            )}
-          </p>
-        )}
+            </>
+          )}
+        </p>
         {!mobileApp && (
           <p className="import-link">
             Migrating from METZ Phones Pro?{" "}

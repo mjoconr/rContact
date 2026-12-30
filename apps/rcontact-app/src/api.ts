@@ -45,10 +45,12 @@ export interface Backend {
   knownVaults(): Promise<KnownVaults>;
   /** One-time hand-over of the last-opened vault remembered by rContact 1.0.5. Returns the vault to select first. */
   adoptLegacyLastVault(path: string, vaultId: string | null): Promise<string | null>;
-  /** Computer only: show a file picker for a .vault file (null when cancelled). */
+  /** Show a file picker for a .vault file (null when cancelled). */
   pickVaultFile(): Promise<string | null>;
-  /** Computer only: add a .vault file from anywhere on disk to the list. */
+  /** Computer: add a .vault file from anywhere on disk. iPhone/iPad: copy a backup into the app. */
   addExistingVault(path: string): Promise<VaultFile>;
+  /** Copy an encrypted .vault backup into this device's vault list. */
+  importVaultBackup(path: string): Promise<VaultFile>;
   /** Rename a vault: the open one for real (syncs), any other only on this device. Returns the open vault's new info. */
   renameKnownVault(path: string, label: string): Promise<VaultInfo | null>;
   /** Remove a vault from the list. The file is never deleted. */
@@ -144,6 +146,8 @@ export interface Backend {
   relinkVault(vaultId: string, password: string): Promise<VaultInfo>;
   /** Ask where to save, then write an encrypted backup. Returns the path or null if cancelled. */
   exportBackup(suggestedName: string): Promise<string | null>;
+  /** Pick a .vault backup and copy it into the vault list. Returns the new vault or null if cancelled. */
+  restoreBackup(): Promise<VaultFile | null>;
   /** Quick Unlock status of a vault file, or of the open vault when `path` is null. */
   quickUnlockStatus(path: string | null): Promise<QuickUnlockStatus>;
   setQuickUnlock(enabled: boolean, password: string | null): Promise<void>;
@@ -152,7 +156,7 @@ export interface Backend {
   setUnlockPin(password: string | null, pin: string | null): Promise<void>;
   pinUnlockVault(path: string, pin: string): Promise<VaultInfo>;
   /** Version of the running app. */
-  /** Desktop or mobile build (iPhone/Android hide desktop-only features). */
+  /** Desktop or mobile build (iPhone/Android hide METZ import and auto-update). */
   platformInfo(): Promise<PlatformInfo>;
   /** Look up an address (OpenStreetMap). Only called when the user presses Search; sends only the query. */
   lookupAddress(query: string, language?: string): Promise<AddressSuggestion[]>;
@@ -235,10 +239,13 @@ function createTauriBackend(): Backend {
         directory: false,
         title: "Open an existing rContact vault",
         filters: [{ name: "rContact vault", extensions: ["vault"] }],
+        pickerMode: "document",
+        fileAccessMode: "copy",
       });
       return typeof picked === "string" ? picked : null;
     },
     addExistingVault: (path) => call("add_existing_vault", { path }),
+    importVaultBackup: (path) => call("import_vault_backup", { path }),
     renameKnownVault: (path, label) => call("rename_known_vault", { path, label }),
     forgetVault: (path) => call("forget_vault", { path }),
     restoreVault: (path) => call("restore_vault", { path }),
@@ -294,7 +301,26 @@ function createTauriBackend(): Backend {
     unlinkVault: (vaultId) => call("unlink_vault", { vaultId }),
     relinkVault: (vaultId, password) => call("relink_vault", { vaultId, password }),
     exportBackup: async (suggestedName) => {
+      const mobile = (await call<PlatformInfo>("platform_info")).mobile;
       const { save } = await import("@tauri-apps/plugin-dialog");
+      if (mobile) {
+        const staged = await call<string>("stage_export_file", {
+          suggestedName,
+          kind: "backup",
+        });
+        try {
+          const dest = await save({
+            title: "Save encrypted backup",
+            defaultPath: suggestedName,
+            filters: [{ name: "rContact vault", extensions: ["vault"] }],
+          });
+          await call("finish_export_file", { stagedPath: staged, destPath: dest });
+          return dest;
+        } catch (e) {
+          await call("finish_export_file", { stagedPath: staged, destPath: null }).catch(() => {});
+          throw e;
+        }
+      }
       const dest = await save({
         title: "Save encrypted backup",
         defaultPath: suggestedName,
@@ -303,6 +329,22 @@ function createTauriBackend(): Backend {
       if (!dest) return null;
       await call("export_vault_backup", { destPath: dest });
       return dest;
+    },
+    restoreBackup: async () => {
+      const picked = await (async () => {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const file = await open({
+          multiple: false,
+          directory: false,
+          title: "Restore an encrypted rContact backup",
+          filters: [{ name: "rContact vault", extensions: ["vault"] }],
+          pickerMode: "document",
+          fileAccessMode: "copy",
+        });
+        return typeof file === "string" ? file : null;
+      })();
+      if (!picked) return null;
+      return call("import_vault_backup", { path: picked });
     },
     quickUnlockStatus: (path) => call("quick_unlock_status", { path }),
     setQuickUnlock: (enabled, password) => call("set_quick_unlock", { enabled, password }),
@@ -353,8 +395,27 @@ function createTauriBackend(): Backend {
     revokeMemberToken: (tokenId, vaultId) => call("revoke_member_token", { tokenId, vaultId: vaultId ?? null }),
     wipeSharedVault: (vaultId) => call("wipe_shared_vault", { vaultId: vaultId ?? null }),
     exportContacts: async (format, suggestedName) => {
+      const mobile = (await call<PlatformInfo>("platform_info")).mobile;
       const { save } = await import("@tauri-apps/plugin-dialog");
       const ext = format === "vcard" ? "vcf" : format;
+      if (mobile) {
+        const staged = await call<string>("stage_export_file", {
+          suggestedName,
+          kind: format,
+        });
+        try {
+          const dest = await save({
+            title: "Export contacts",
+            defaultPath: suggestedName,
+            filters: [{ name: format.toUpperCase(), extensions: [ext] }],
+          });
+          await call("finish_export_file", { stagedPath: staged, destPath: dest });
+          return dest;
+        } catch (e) {
+          await call("finish_export_file", { stagedPath: staged, destPath: null }).catch(() => {});
+          throw e;
+        }
+      }
       const dest = await save({
         title: "Export contacts",
         defaultPath: suggestedName,

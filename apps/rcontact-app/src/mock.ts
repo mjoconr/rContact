@@ -428,6 +428,12 @@ export function createMockBackend(opts?: MockOptions | null): Backend {
       if (!existing) throw "Vault not found";
       return delay(fileOf(existing));
     },
+    importVaultBackup: async (path) => {
+      if (!screenshot) throw "Restoring a backup needs the desktop or iPhone app.";
+      const existing = vaults.get(path) ?? [...vaults.values()][0];
+      if (!existing) throw "Vault not found";
+      return delay(fileOf(existing));
+    },
     renameKnownVault: async (path, label) => {
       const name = label.trim();
       if (path === open) {
@@ -718,8 +724,18 @@ export function createMockBackend(opts?: MockOptions | null): Backend {
       return delay({ ...result, source: redact(src) });
     },
     exportBackup: async (suggestedName) => {
-      if (!screenshot) throw "Encrypted backups need the desktop app (this is the browser preview).";
-      return delay(`/Users/demo/Documents/${suggestedName || "Home-backup.vault"}`);
+      if (!screenshot) throw "Encrypted backups need the desktop or iPhone app (this is the browser preview).";
+      return delay(
+        iphone
+          ? `Files/${suggestedName || "Home-backup.vault"}`
+          : `/Users/demo/Documents/${suggestedName || "Home-backup.vault"}`,
+      );
+    },
+    restoreBackup: async () => {
+      if (!screenshot) throw "Restoring a backup needs the desktop or iPhone app.";
+      const existing = [...vaults.values()][0];
+      if (!existing) throw "Vault not found";
+      return delay(fileOf(existing));
     },
     quickUnlockStatus: async () =>
       screenshot
@@ -1044,8 +1060,9 @@ export function createMockBackend(opts?: MockOptions | null): Backend {
       open = null;
     },
     exportContacts: async (format, suggestedName) => {
-      if (!screenshot) throw "Export needs the desktop app (this is the browser preview).";
-      return delay(`/Users/demo/Documents/${suggestedName || `Home.${format === "vcard" ? "vcf" : format}`}`);
+      if (!screenshot) throw "Export needs the desktop or iPhone app (this is the browser preview).";
+      const name = suggestedName || `Home.${format === "vcard" ? "vcf" : format}`;
+      return delay(iphone ? `Files/${name}` : `/Users/demo/Documents/${name}`);
     },
     scanSetupQr: async () => {
       if (!screenshot || !iphone) throw "Scanning needs the iPhone app — paste the setup code instead.";

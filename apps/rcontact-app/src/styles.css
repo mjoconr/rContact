@@ -94,6 +94,10 @@ button.big { padding: 12px; font-size: 1.1em; }
 .search-box { flex: 1; min-width: 120px; position: relative; display: flex; align-items: center; }
 .search { flex: 1; width: 100%; min-width: 0; padding: 7px 12px; border-radius: 18px; }
 .sync-status { font-size: 0.85em; color: var(--muted); min-width: 90px; }
+@media (max-width: 900px) {
+  .app.desktop .sync-status { display: none; }
+  .app.desktop .panes { grid-template-columns: minmax(280px, 42%) 1fr; }
+}
 .lock-btn { font-weight: 600; }
 
 /* ---------- panes ---------- */
@@ -359,7 +363,7 @@ button.quick-unlock.primary { margin-top: 4px; margin-bottom: 8px; }
   padding-top: max(10px, env(safe-area-inset-top));
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) {
   input,
   textarea,
   select {
@@ -833,8 +837,8 @@ button.danger-outline:hover:not(:disabled) { background: #fdecea; border-color: 
 .seg.settings-tabs button:focus-visible { outline: 3px solid #6ea0ff; outline-offset: -3px; position: relative; z-index: 1; }
 .settings-pane { display: flex; flex-direction: column; gap: 2px; }
 .settings-pane > h3:first-child { margin-top: 0; }
-@media (max-width: 767px) {
-  /* Phones / narrow iPads: wrap onto extra rows instead of clipping */
+@media (max-width: 1100px) {
+  /* Phones and iPad widths: wrap onto extra rows instead of clipping */
   .seg.settings-tabs { flex-wrap: wrap; row-gap: 0; }
   .seg.settings-tabs button {
     flex: 1 1 22%;

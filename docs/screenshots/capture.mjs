@@ -846,12 +846,37 @@ async function captureAll(browser) {
   {
     const { context, page } = await openApp(browser, "iphone");
     await unlock(page);
-    await openSettings(page, "Backup");
+    await openSettings(page, "Backup & Import");
     await shot(page, "save-a-backup-2-iphone.png", {
       clip: ".modal",
-      marks: ['[role=tab]:has-text("Backup")'],
+      marks: ['[role=tab]:has-text("Backup & Import")'],
+    });
+    await shot(page, "save-a-backup-3-iphone.png", {
+      clip: ".modal",
+      marks: ['button:has-text("Export Encrypted Backup")'],
     });
     await shot(page, "save-a-backup-more-iphone.png", { clip: ".modal" });
+    await page.getByRole("button", { name: /Export Encrypted Backup/ }).click();
+    await page.locator(".toast").waitFor();
+    await shot(page, "save-a-backup-done-iphone.png", { full: true });
+    await context.close();
+  }
+
+  {
+    const { context, page } = await openApp(browser, "iphone");
+    await unlock(page);
+    await openSettings(page, "Backup & Import");
+    await shot(page, "export-contacts-1-iphone.png", {
+      clip: ".modal",
+      marks: ['[role=tab]:has-text("Backup & Import")'],
+    });
+    await shot(page, "export-contacts-2-iphone.png", {
+      clip: ".modal",
+      marks: ['button:has-text("Export JSON")', 'button:has-text("Export CSV")', 'button:has-text("Export vCard")'],
+    });
+    await page.getByRole("button", { name: "Export JSON" }).click();
+    await page.locator(".toast", { hasText: "Contacts exported" }).waitFor();
+    await shot(page, "export-contacts-done-iphone.png", { full: true });
     await context.close();
   }
 

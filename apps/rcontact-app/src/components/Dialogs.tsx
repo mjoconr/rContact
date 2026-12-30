@@ -495,9 +495,23 @@ export function SettingsDialog(props: {
       const stamp = new Date().toISOString().slice(0, 10);
       const safe = props.vault.name.replace(/[^A-Za-z0-9_-]+/g, "_") || "vault";
       const dest = await backend.exportBackup(`${safe}-backup-${stamp}.vault`);
-      if (dest) props.notify(`Encrypted backup saved to ${dest}`);
+      if (!dest) return;
+      props.notify(
+        mobileApp
+          ? "Encrypted backup saved. You can find it in Files or iCloud Drive."
+          : `Encrypted backup saved to ${dest}`,
+      );
     } catch (e) {
-      props.notify(errorText(e));
+      props.notify(errorText(e) || "Could not save the encrypted backup.");
+    }
+  };
+  const restoreBackup = async () => {
+    try {
+      const added = await backend.restoreBackup();
+      if (!added) return;
+      props.notify(`Backup restored as "${added.label}". Lock the vault, then open "${added.label}" with its master password.`);
+    } catch (e) {
+      props.notify(errorText(e) || "Could not restore the backup.");
     }
   };
   const exportContacts = async (format: "json" | "csv" | "vcard") => {
@@ -506,9 +520,10 @@ export function SettingsDialog(props: {
       const safe = props.vault.name.replace(/[^A-Za-z0-9_-]+/g, "_") || "vault";
       const ext = format === "vcard" ? "vcf" : format;
       const dest = await backend.exportContacts(format, `${safe}-export-${stamp}.${ext}`);
-      if (dest) props.notify(`Contacts exported to ${dest}`);
+      if (!dest) return;
+      props.notify(mobileApp ? "Contacts exported. You can find the file in Files or iCloud Drive." : `Contacts exported to ${dest}`);
     } catch (e) {
-      props.notify(errorText(e));
+      props.notify(errorText(e) || "Could not export contacts.");
     }
   };
   useEffect(() => {
@@ -571,7 +586,7 @@ export function SettingsDialog(props: {
     ["sync", "Sync"],
     ["shared", "Shared"],
     ["security", "Security"],
-    ["backup", mobileApp ? "Backup" : "Backup & Import"],
+    ["backup", "Backup & Import"],
     ["vaults", "Vaults"],
     ["about", "About"],
   ];
@@ -889,15 +904,20 @@ export function SettingsDialog(props: {
         <div className="settings-pane" role="tabpanel" id="settings-pane-backup" aria-labelledby="settings-tab-backup">
           <h3>Backup &amp; recovery</h3>
           <p className="hint">
-            The backup is a copy of the encrypted vault file — it opens with the same master password. Keep it on a USB stick
-            or another computer. The emergency sheet holds everything except the password, which you write by hand.
+            The backup is a copy of the encrypted vault file — it opens with the same master password.{" "}
+            {mobileApp
+              ? "Save it to Files or iCloud Drive. The emergency sheet holds everything except the password, which you write by hand."
+              : "Keep it on a USB stick or another computer. The emergency sheet holds everything except the password, which you write by hand."}
           </p>
           <div className="modal-actions wrap" style={{ justifyContent: "flex-start" }}>
-            {!mobileApp && !isMemberVault(props.vault.sync_role) && (
-              <button onClick={exportBackup} disabled={backend.isMock}>
+            {!isMemberVault(props.vault.sync_role) && (
+              <button onClick={() => void exportBackup()} disabled={backend.isMock}>
                 💾 Export Encrypted Backup
               </button>
             )}
+            <button onClick={() => void restoreBackup()} disabled={backend.isMock}>
+              Restore Encrypted Backup…
+            </button>
             {!isMemberVault(props.vault.sync_role) && (
               <>
                 <button
@@ -925,7 +945,15 @@ export function SettingsDialog(props: {
           {isMemberVault(props.vault.sync_role) && (
             <p className="hint">Backup and bulk export are turned off for a shared member vault.</p>
           )}
-          {!mobileApp && (
+          {mobileApp ? (
+            <>
+              <h3>Restore</h3>
+              <p className="hint">
+                Choose a <code>.vault</code> backup from Files or iCloud Drive. rContact copies it onto this device. Open it
+                with the same master password.
+              </p>
+            </>
+          ) : (
             <>
               <h3>Import</h3>
               <p className="hint">
@@ -1122,7 +1150,16 @@ export function EmergencySheet(props: { vault: VaultInfo; onClose: () => void })
   return (
     <div className="sheet-overlay">
       <div className="sheet-toolbar no-print">
-        <button className="primary" onClick={() => window.print()}>
+        <button
+          className="primary"
+          onClick={() => {
+            try {
+              window.print();
+            } catch {
+              /* iOS may ignore print; the sheet is still on screen to screenshot or AirPrint from Share */
+            }
+          }}
+        >
           🖨 Print
         </button>
         <button onClick={props.onClose}>Close</button>

@@ -248,8 +248,10 @@ alone unless you tick the boxes.
 ### Backup and Emergency Sheet
 
 **⚙ Settings → 💾 Export Encrypted Backup** saves a consistent copy of the vault
-file wherever you choose (a USB stick, another disk). It is still fully
-encrypted and opens with the same master password.
+file wherever you choose (a USB stick, another disk, or on iPhone **Files** /
+**iCloud Drive**). It is still fully encrypted and opens with the same master
+password. On iPhone, **Restore Encrypted Backup…** copies a `.vault` file from
+Files back onto the device.
 
 **🖨 Print Emergency Sheet** prints a high-contrast page with the vault name,
 Vault ID, sync server, recovery steps and blank lines to **write the master
@@ -431,7 +433,7 @@ Set your Apple Team in Xcode (*Signing & Capabilities*) or via
 (`io.github.mjoconr.rcontact`) must be one you own — change `identifier` in
 `apps/rcontact-app/src-tauri/tauri.conf.json` if you fork. The iPhone layout is a
 list → card view with large buttons. `.MDB` import is desktop-only; get vaults
-onto the phone with **Add Synced Vault**. The auto-updater is compiled out of
+onto the phone with **Add Synced Vault** or **Restore from backup file…**. The auto-updater is compiled out of
 iOS builds (updates arrive via TestFlight / the App Store).
 
 ### Browser preview

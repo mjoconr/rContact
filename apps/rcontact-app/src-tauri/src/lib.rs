@@ -19,6 +19,7 @@ mod address_lookup;
 mod desktop_shell;
 mod linked_session;
 mod live_sync;
+mod mobile_files;
 mod pairing;
 mod quick_unlock;
 mod remote_wipe;
@@ -674,11 +675,13 @@ async fn adopt_legacy_last_vault(
     })
 }
 
-/// Computer only: add a `.vault` file from anywhere on disk to the vault list.
+/// Add a `.vault` file from anywhere on disk to the vault list.
+/// On a computer the file stays where it is. On iPhone / iPad use
+/// [`import_vault_backup`], which copies the file into the app vault folder.
 #[tauri::command]
 async fn add_existing_vault(app: AppHandle, path: String) -> CmdResult<vaults::KnownVault> {
     if cfg!(mobile) {
-        return Err("Opening vault files from elsewhere is only available on a computer.".into());
+        return import_vault_backup(app, path).await;
     }
     let p = Path::new(&path)
         .canonicalize()
@@ -1410,26 +1413,157 @@ async fn transfer_between_open(
 
 // ------------------------------------------------------------------ backup
 
+fn backup_write_error(e: rcontact_core::Error) -> String {
+    match e {
+        rcontact_core::Error::AlreadyExists(_) => {
+            "A file with that name already exists — choose another name.".to_string()
+        }
+        other => friendly(other),
+    }
+}
+
+/// Write a backup, replacing an empty placeholder the iOS save picker created.
+fn write_backup_file(v: &Vault, dest: &Path) -> CmdResult<()> {
+    if dest.exists() {
+        let tmp = dest.with_file_name(format!(
+            "{}.rcontact-backup-out",
+            dest.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("backup")
+        ));
+        let _ = std::fs::remove_file(&tmp);
+        v.backup_to(&tmp).map_err(backup_write_error)?;
+        mobile_files::copy_replacing(&tmp, dest)?;
+        let _ = std::fs::remove_file(&tmp);
+        Ok(())
+    } else {
+        v.backup_to(dest).map_err(backup_write_error)
+    }
+}
+
+fn export_staging_dir(app: &AppHandle) -> CmdResult<PathBuf> {
+    let dir = app
+        .path()
+        .document_dir()
+        .or_else(|_| app.path().app_cache_dir())
+        .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(match dir.canonicalize() {
+        Ok(c) => PathBuf::from(plain_path_string(&c)),
+        Err(_) => dir,
+    })
+}
+
 /// Save a consistent, still-encrypted copy of the open vault to `dest_path`
 /// (chosen by the user in a save dialog).
-#[cfg(desktop)]
 #[tauri::command]
 async fn export_vault_backup(state: State<'_, AppState>, dest_path: String) -> CmdResult<()> {
-    let dest = PathBuf::from(dest_path.trim());
+    let dest = mobile_files::dialog_fs_path(&dest_path)?;
     if dest.as_os_str().is_empty() {
         return Err("Please choose where to save the backup.".into());
     }
-    with_vault!(state, v => v.backup_to(&dest).map_err(|e| match e {
-        rcontact_core::Error::AlreadyExists(_) => "A file with that name already exists — choose another name.".to_string(),
-        other => friendly(other),
-    }))
+    with_vault!(state, v => write_backup_file(v, &dest))
 }
 
-#[cfg(mobile)]
+/// iPhone / iPad: write the export into Documents first so the Files picker
+/// copies a real backup (the picker otherwise creates an empty placeholder).
+/// `kind` is `backup`, `json`, `csv` or `vcard`.
 #[tauri::command]
-async fn export_vault_backup(state: State<'_, AppState>, dest_path: String) -> CmdResult<()> {
-    let _ = (state, dest_path);
-    Err("Exporting an encrypted backup is desktop-only in this version.".into())
+async fn stage_export_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    suggested_name: String,
+    kind: String,
+) -> CmdResult<String> {
+    let fallback_ext = match kind.as_str() {
+        "backup" => "vault",
+        "json" => "json",
+        "csv" => "csv",
+        "vcard" => "vcf",
+        _ => return Err("Unknown export type.".into()),
+    };
+    let name = mobile_files::safe_export_name(&suggested_name, fallback_ext);
+    let dir = export_staging_dir(&app)?;
+    let dest = dir.join(&name);
+    if dest.exists() {
+        std::fs::remove_file(&dest)
+            .map_err(|e| format!("Could not replace the previous export: {e}"))?;
+    }
+    if kind == "backup" {
+        with_vault!(state, v => v.backup_to(&dest).map_err(backup_write_error))?;
+    } else {
+        sharing::write_contacts_export(&state, &dest, &kind).await?;
+    }
+    Ok(plain_path_string(&dest))
+}
+
+/// Finish a staged mobile export: copy into the picker destination if needed,
+/// then delete the Documents staging file. `dest_path` is null when cancelled.
+#[tauri::command]
+async fn finish_export_file(
+    app: AppHandle,
+    staged_path: String,
+    dest_path: Option<String>,
+) -> CmdResult<()> {
+    let staged = mobile_files::dialog_fs_path(&staged_path)?;
+    let dir = export_staging_dir(&app)?;
+    let staged_canon = staged.canonicalize().unwrap_or(staged.clone());
+    if !mobile_files::is_direct_child(&dir, &staged_canon)
+        && !mobile_files::is_direct_child(&dir, &staged)
+    {
+        return Err("The export file is not in the staging folder.".into());
+    }
+    let result = if let Some(dest_raw) = dest_path.filter(|s| !s.trim().is_empty()) {
+        let dest = mobile_files::dialog_fs_path(&dest_raw)?;
+        mobile_files::publish_staged(&staged, &dest)
+    } else {
+        Ok(())
+    };
+    let _ = std::fs::remove_file(&staged);
+    result
+}
+
+/// Copy a `.vault` backup into this device's vault folder and add it to the list.
+/// Used to restore an encrypted backup on iPhone / iPad (and as a copy-in on desktop).
+#[tauri::command]
+async fn import_vault_backup(app: AppHandle, path: String) -> CmdResult<vaults::KnownVault> {
+    let src = mobile_files::dialog_fs_path(&path)?;
+    let src = src
+        .canonicalize()
+        .map_err(|_| "Vault file not found".to_string())?;
+    if !src.is_file() {
+        return Err("Please choose an rContact .vault file.".into());
+    }
+    let peek = src.clone();
+    let id = blocking(move || Vault::peek_vault_id(&peek))
+        .await?
+        .map_err(|_| "That file is not an rContact vault.".to_string())?;
+    let known = with_file_ids(update_registry(&app, |r, dir| vaults::list(r, dir, true))?);
+    if let Some(dup) = known
+        .iter()
+        .find(|v| v.vault_id.as_deref() == Some(id.as_str()))
+    {
+        return Err(format!(
+            "This is the same vault as \"{}\", which is already on this device.",
+            dup.label
+        ));
+    }
+    let dir = vault_dir(&app)?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Restored");
+    let dest = new_vault_path(&dir, stem);
+    std::fs::copy(&src, &dest).map_err(|e| format!("Could not copy the backup: {e}"))?;
+    let key = vaults::key(&dest);
+    let list = update_registry(&app, |r, dir| {
+        vaults::add_existing(r, dir, Path::new(&key), &id);
+        vaults::list(r, dir, true)
+    })?;
+    with_file_ids(list)
+        .into_iter()
+        .find(|v| path_key(&v.path) == path_key(&key))
+        .ok_or_else(|| "Could not add the restored vault.".to_string())
 }
 
 // ------------------------------------------------------------------ quick unlock
@@ -2521,7 +2655,8 @@ async fn relink_vault(
 }
 
 /// Which kind of build this is, so the UI can hide desktop-only features
-/// (importing .MDB files, saving backups with a file dialog, auto-update).
+/// (importing .MDB files, auto-update). Encrypted backup export works on
+/// iPhone and iPad through the Files picker.
 #[derive(Serialize)]
 struct PlatformInfo {
     /// `"desktop"` or `"mobile"`.
@@ -2725,6 +2860,9 @@ pub fn run() {
             unlink_vault,
             relink_vault,
             export_vault_backup,
+            stage_export_file,
+            finish_export_file,
+            import_vault_backup,
             quick_unlock_status,
             set_quick_unlock,
             quick_unlock_vault,

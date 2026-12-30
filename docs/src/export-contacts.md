@@ -6,15 +6,23 @@ You get a JSON, CSV, or vCard file of the contacts.
 
 <img src="export-contacts-1-mac.png" alt="Settings Backup and Import tab marked">
 
+<img src="export-contacts-1-iphone.png" alt="iPhone Settings Backup and Import tab marked">
+
 2. Press **Export JSON**, **Export CSV**, or **Export vCard**.
 
 <img src="export-contacts-2-mac.png" alt="Backup tab with Export JSON, CSV, and vCard marked">
+
+<img src="export-contacts-2-iphone.png" alt="iPhone Backup tab with Export JSON, CSV, and vCard marked">
+
+3. On iPhone, save the file to **Files** or **iCloud Drive**.
 
 <div class="done">
 
 **Done.** A message says the contacts were exported.
 
 <img src="export-contacts-done-mac.png" alt="Message that the contacts were exported">
+
+<img src="export-contacts-done-iphone.png" alt="iPhone message that the contacts were exported">
 
 </div>
 

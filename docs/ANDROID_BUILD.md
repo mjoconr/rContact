@@ -116,5 +116,5 @@ npx tauri android build --aab   # unsigned unless gen/android/keystore.propertie
   fingerprint/face prompt) is not implemented on Android yet; it reports as
   unavailable. The app PIN and master password work.
 - **Voice search** is iPhone-only and reports as unavailable on Android.
-- METZ `.MDB` import and encrypted backup export are desktop-only, as on iOS.
+- METZ `.MDB` import is desktop-only. Encrypted backup export uses the system save picker.
 - No in-app updater: updates come through Google Play.

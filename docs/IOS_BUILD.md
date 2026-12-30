@@ -151,7 +151,8 @@ To produce an `.ipa` without opening Xcode, see
 | **Move…** a contact to another vault | Yes |
 | Printable Emergency Sheet | Yes (print dialog depends on iOS) |
 | Import `.MDB` | No — desktop only (the entry points are hidden on iPhone) |
-| Export Encrypted Backup (save dialog) | Hidden on iPhone — use sync or a desktop backup |
+| Export Encrypted Backup | Yes — save to Files or iCloud Drive |
+| Restore Encrypted Backup | Yes — pick a `.vault` file from Files or iCloud Drive |
 | Auto-update from GitHub Releases | No — updates come through TestFlight / the App Store |
 | Quick Unlock: Face ID / passcode, optional app PIN | Yes (first real-device test pending) |
 

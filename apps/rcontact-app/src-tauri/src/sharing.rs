@@ -357,18 +357,33 @@ pub async fn export_contacts_file(
     dest_path: String,
     format: String,
 ) -> CmdResult<()> {
-    let dest = PathBuf::from(dest_path.trim());
+    let dest = crate::mobile_files::dialog_fs_path(&dest_path)?;
     if dest.as_os_str().is_empty() {
         return Err("Please choose where to save the export.".into());
     }
-    let format = ExportFormat::parse(&format).map_err(friendly)?;
+    write_contacts_export(&state, &dest, &format).await
+}
+
+/// Write a JSON / CSV / vCard export of the open vault to `dest`.
+pub async fn write_contacts_export(
+    state: &State<'_, AppState>,
+    dest: &std::path::Path,
+    format: &str,
+) -> CmdResult<()> {
+    let format = ExportFormat::parse(format).map_err(friendly)?;
     let body = {
         let g = state.vault.lock().await;
         let main = g.as_ref().ok_or("Vault is locked")?;
         let linked = state.linked.lock().unwrap();
         export_contacts(main, &linked, format).map_err(friendly)?
     };
-    std::fs::write(&dest, body).map_err(|e| format!("Could not write the export: {e}"))?;
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Could not create the destination folder: {e}"))?;
+        }
+    }
+    std::fs::write(dest, body).map_err(|e| format!("Could not write the export: {e}"))?;
     Ok(())
 }
 
