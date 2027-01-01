@@ -27,4 +27,6 @@ ignore = [
     # Checked 30 Dec 2026.
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
+    # RUSTSEC-2026-0752: zbus 4.4.0 has no 4.x patch; it comes in only through optional secret-service via keyring and is not built. Remove once secret-service moves to zbus 5+ or the dependency goes away.
+    "RUSTSEC-2026-0752",
 ]
